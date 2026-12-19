@@ -224,6 +224,7 @@ def _help_text(linked=True):
         "  الحالات: located / under_maintenance / idle / in_transit / out_of_service / needs_inspection\n"
         "/move رقم المعدة كود_الموقع — نقل معدة (مثال: <code>/move SKPU 01 PN#4</code>)\n"
         "/mt رقم المعدة | النوع | الوصف — تسجيل صيانة (النوع: corrective / preventive / major / inspection)\n"
+        "/addrig [اليارد] الكود [الاسم] — إضافة بريمة/موقع (للأدمن: اكتب اليارد أولاً)\n"
     )
     if linked:
         return base + "\n/link كود — إعادة ربط الحساب"
@@ -383,6 +384,80 @@ def handle_update(token, update):
             if cnt > 20:
                 lines.append(f"… و{cnt - 20} أخرى. اعرضها من الموقع.")
             send_message(token, chat_id, "\n".join(lines))
+
+        elif cmd in ("/addrig", "/addsite", "/بريمة_جديدة"):
+            if not args:
+                if user["role"] == "admin":
+                    send_message(
+                        token, chat_id,
+                        "إضافة موقع/بريمة:\n<code>/addrig YARD CODE [الاسم]</code>\n"
+                        "مثال: <code>/addrig Ghareb MDC-12 بريمة MDC-12</code>",
+                    )
+                else:
+                    send_message(
+                        token, chat_id,
+                        "إضافة موقع/بريمة في ياردك:\n<code>/addrig CODE [الاسم]</code>\n"
+                        "مثال: <code>/addrig MDC-12 بريمة MDC-12</code>",
+                    )
+                return
+            parts = args.split(None, 2)
+            if user["role"] == "admin":
+                if len(parts) < 2:
+                    send_message(token, chat_id, "الصيغة: <code>/addrig Ghareb MDC-12 بريمة MDC-12</code>")
+                    return
+                yard_q, code, name = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
+                yard = conn.execute(
+                    "SELECT * FROM yards WHERE code = ? COLLATE NOCASE OR name LIKE ?",
+                    (yard_q, f"%{yard_q}%"),
+                ).fetchone()
+                if not yard:
+                    yards = conn.execute("SELECT name, code FROM yards ORDER BY id").fetchall()
+                    lines = ["⚠️ اليارد غير موجود. الياردات المتاحة:"]
+                    lines += [f"• <code>{esc(y['code'])}</code> — {esc(y['name'])}" for y in yards]
+                    send_message(token, chat_id, "\n".join(lines))
+                    return
+            else:
+                if not user["yard_id"]:
+                    send_message(token, chat_id, "حسابك غير مرتبط بيارد. راجع مدير النظام.")
+                    return
+                yard = conn.execute("SELECT * FROM yards WHERE id = ?", (user["yard_id"],)).fetchone()
+                code = parts[0]
+                name = " ".join(parts[1:]) if len(parts) > 1 else ""
+            code = code.strip()
+            if not code or len(code) > 40:
+                send_message(token, chat_id, "كود الموقع غير صالح (حتى 40 حرفاً بدون مسافات).")
+                return
+            name = name.strip() or code
+            existing = conn.execute(
+                "SELECT id FROM sites WHERE yard_id = ? AND code = ? COLLATE NOCASE",
+                (yard["id"], code),
+            ).fetchone()
+            if existing:
+                send_message(
+                    token, chat_id,
+                    f"الموقع <code>{esc(code)}</code> موجود بالفعل في {esc(yard['name'])}.",
+                )
+                return
+            now = D.now_str()
+            conn.execute(
+                "INSERT INTO sites(code, name, yard_id, owner_id, site_type, active, notes, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (code, name, yard["id"], None, "rig", 1,
+                 f"أُضيف عبر تليجرام بواسطة {user['full_name']}", now, now),
+            )
+            conn.commit()
+            owner_row = conn.execute(
+                "SELECT o.name FROM yards y LEFT JOIN owners o ON o.id = y.owner_id WHERE y.id = ?",
+                (yard["id"],),
+            ).fetchone()
+            owner_name = owner_row["name"] if owner_row and owner_row["name"] else "بدون أونر"
+            send_message(
+                token, chat_id,
+                f"✅ تمت إضافة الموقع/البريمة:\n"
+                f"<b>{esc(yard['name'])}</b> / <code>{esc(code)}</code> — {esc(name)}\n"
+                f"<b>الأونر:</b> {esc(owner_name)}\n"
+                f"لعرضه: <code>/site {esc(code)}</code>",
+            )
 
         elif cmd in ("/maint", "/maintenance", "/صيانة"):
             scope_sql, scope_params = _scope(user, "cur")
