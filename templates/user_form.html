@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ 'تعديل مستخدم' if mode == 'edit' else 'مستخدم جديد' }}{% endblock %}
+{% block page_title %}{{ 'تعديل المستخدم' if mode == 'edit' else 'إضافة مستخدم جديد' }}{% endblock %}
+{% block page_sub %}{% if user %}{{ user.full_name }} — {{ user.username }}{% else %}حدد الدور واليارد وكلمة المرور{% endif %}{% endblock %}
+{% block content %}
+
+<form method="post" action="{{ url_for('user_edit', user_id=user.id) if mode == 'edit' else url_for('user_new') }}">
+  {{ csrf() }}
+  <section class="card">
+    <div class="card-head"><h2>👤 بيانات المستخدم</h2></div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="u-name">الاسم الكامل <span class="req">*</span></label>
+        <input id="u-name" type="text" name="full_name" required value="{{ user.full_name if user else '' }}" placeholder="مثال: م. أحمد محمد">
+      </div>
+      <div class="field">
+        <label for="u-username">اسم المستخدم <span class="req">*</span></label>
+        <input id="u-username" type="text" name="username" required autocomplete="off" value="{{ user.username if user else '' }}" placeholder="مثال: ahmed">
+        <span class="help">حروف إنجليزية وأرقام بدون مسافات (يُستخدم في تسجيل الدخول).</span>
+      </div>
+      <div class="field">
+        <label for="u-role">الدور <span class="req">*</span></label>
+        <select id="u-role" name="role" required>
+          {% for key, label in L.role.items() %}
+          <option value="{{ key }}" {{ 'selected' if (user.role if user else 'yard_manager') == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <span class="help">مدير العمليات والصيانة يرى كل شيء — مدير اليارد مقيّد بيارده.</span>
+      </div>
+      <div class="field">
+        <label for="u-yard">اليارد (لمدير اليارد)</label>
+        <select id="u-yard" name="yard_id">
+          <option value="">— بدون يارد (للأدمن) —</option>
+          {% for y in yards %}
+          <option value="{{ y.id }}" {{ 'selected' if user and user.yard_id == y.id }}>{{ y.name }} ({{ y.code }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="u-chat">Telegram Chat ID (اختياري)</label>
+        <input id="u-chat" type="text" name="telegram_chat_id" dir="ltr" value="{{ user.telegram_chat_id or '' if user else '' }}" placeholder="يُملأ تلقائياً عند الربط من البوت">
+        <span class="help">الأفضل ترك الحقل فارغاً واستخدام كود الربط من صفحة الملف الشخصي.</span>
+      </div>
+      <div class="field">
+        <label class="check-label" style="margin-top:26px">
+          <input type="checkbox" name="active" value="1" {{ 'checked' if not user or user.active }}> الحساب نشط
+        </label>
+      </div>
+      <div class="field">
+        <label for="u-pass">كلمة المرور {% if mode == 'new' %}<span class="req">*</span>{% endif %}</label>
+        <input id="u-pass" type="password" name="password" autocomplete="new-password" {{ 'required' if mode == 'new' }} placeholder="{{ 'اتركها فارغة للإبقاء على كلمة المرور الحالية' if mode == 'edit' else '6 أحرف على الأقل' }}">
+        {% if mode == 'edit' %}<span class="help">اتركها فارغة إذا لا تريد تغيير كلمة المرور.</span>{% endif %}
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if mode == 'edit' else 'إنشاء المستخدم' }}</button>
+      <a class="btn btn-ghost" href="{{ url_for('users_list') }}">إلغاء</a>
+    </div>
+  </section>
+</form>
+
+{% endblock %}

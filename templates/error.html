@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}خطأ {{ code }}{% endblock %}
+{% block content %}
+<div class="error-wrap">
+  <div class="error-code">{{ code }}</div>
+  <div class="error-msg">{{ message }}</div>
+  <div class="form-row" style="justify-content:center">
+    {% if current_user %}
+    <a class="btn btn-primary" href="{{ url_for('dashboard') }}">العودة للوحة المتابعة</a>
+    <a class="btn btn-ghost" href="{{ url_for('equipment_list') }}">صفحة المعدات</a>
+    {% else %}
+    <a class="btn btn-primary" href="{{ url_for('login') }}">تسجيل الدخول</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

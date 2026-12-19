@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}المواقع والبريمات{% endblock %}
+{% block page_title %}المواقع والبريمات{% endblock %}
+{% block page_sub %}إدارة البريمات والمواقع واليارادات — يمكنك إضافة أو تعديل أي بريمة أو موقع في أي وقت{% endblock %}
+{% block content %}
+
+<div class="alert alert-info">
+  <span>📌 <b>إضافة البريمات:</b> أضف أي بريمة جديدة من زر «إضافة بريمة / موقع» بالأسفل، أو أرسل قائمة البريمات وسنضيفها. عند استيراد ملف Excel لاحقاً يتم إنشاء أي موقع/بريمة جديدة تلقائياً، ويمكنك تعديل الاسم والنوع والأونر من هنا.</span>
+</div>
+
+{% for y in yards %}
+{% set ysites = by_yard.get(y.id, []) %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>🏗️ {{ y.name }} <span class="chip">{{ y.code }}</span></h2>
+      <div class="sub">الأونر: {{ y.owner_name or 'بدون أونر' }} · عدد المواقع: {{ ysites|length }}</div>
+    </div>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('site_new', yard_id=y.id) }}">＋ إضافة بريمة / موقع</a>
+  </div>
+
+  {% if ysites %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>الكود</th>
+          <th>الاسم</th>
+          <th>النوع</th>
+          <th>الأونر</th>
+          <th>المعدات</th>
+          <th>مراجعة</th>
+          <th>صيانة</th>
+          <th>كميات (Bulk)</th>
+          <th>الحالة</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in ysites %}
+        <tr>
+          <td><a class="serial-link" href="{{ url_for('equipment_list', site_id=s.id) }}">{{ s.code }}</a></td>
+          <td>{{ s.name }}{% if s.notes %}<div class="sub">{{ s.notes }}</div>{% endif %}</td>
+          <td><span class="chip">{{ L.site_type.get(s.site_type, s.site_type) }}</span></td>
+          <td>{{ s.owner_name or '—' }}</td>
+          <td><a href="{{ url_for('equipment_list', site_id=s.id) }}"><b>{{ s.eq_count }}</b></a></td>
+          <td>{% if s.review_count %}<span class="badge badge-orange">{{ s.review_count }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+          <td>{% if s.maint_count %}<span class="badge badge-warn">{{ s.maint_count }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+          <td>{% if s.bulk_qty %}<span class="chip">{{ s.bulk_qty|num }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>{% if s.active %}<span class="badge badge-ok">نشط</span>{% else %}<span class="badge badge-muted">معطّل</span>{% endif %}</td>
+          <td class="actions">
+            <a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_list', site_id=s.id) }}">المعدات</a>
+            <a class="btn btn-sm btn-ghost" href="{{ url_for('site_edit', site_id=s.id) }}">تعديل</a>
+            <form method="post" action="{{ url_for('site_delete', site_id=s.id) }}" class="inline-form" data-confirm="حذف الموقع «{{ s.code }}» نهائياً؟ (لا يمكن الحذف إذا كان يحتوي معدات أو كميات)">
+              {{ csrf() }}
+              <button class="btn btn-sm btn-danger-ghost" type="submit">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">
+    <span class="empty-ico">📍</span>
+    لا توجد مواقع أو بريمات مسجلة في {{ y.name }} بعد.
+    <div class="mt"><a class="btn btn-sm btn-primary" href="{{ url_for('site_new', yard_id=y.id) }}">＋ إضافة أول بريمة / موقع</a></div>
+  </div>
+  {% endif %}
+</section>
+{% else %}
+<div class="card"><div class="empty">لا توجد ياردات مسجلة. أضف الياردات من صفحة الإعدادات (لمدير النظام).</div></div>
+{% endfor %}
+
+{% endblock %}

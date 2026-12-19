@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ 'تعديل صنف' if mode == 'edit' else 'إضافة صنف' }}{% endblock %}
+{% block page_title %}{{ 'تعديل صنف كمي' if mode == 'edit' else 'إضافة صنف / كمية جديدة' }}{% endblock %}
+{% block page_sub %}للأصناف التي تُحصر بالعدد ولا تحمل رقماً تسلسلياً{% endblock %}
+{% block content %}
+
+<form method="post" action="{{ url_for('bulk_edit', item_id=item.id) if mode == 'edit' else url_for('bulk_new') }}">
+  {{ csrf() }}
+  <section class="card">
+    <div class="card-head"><h2>📦 بيانات الصنف</h2></div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="b-cat">التصنيف <span class="req">*</span></label>
+        <input id="b-cat" type="text" name="category" list="bulk-cats" required value="{{ item.category if item else '' }}" placeholder="مثال: Drift">
+        <datalist id="bulk-cats">
+          {% for c in cats %}<option value="{{ c }}"></option>{% endfor %}
+        </datalist>
+        <span class="help">اختر تصنيفاً موجوداً أو اكتب تصنيفاً جديداً.</span>
+      </div>
+      <div class="field">
+        <label for="b-desc">الوصف</label>
+        <input id="b-desc" type="text" name="description" value="{{ item.description or '' if item else '' }}" placeholder="مثال: Teflon Drift">
+      </div>
+      <div class="field">
+        <label for="b-size">المقاس (Size)</label>
+        <input id="b-size" type="text" name="size" value="{{ item.size or '' if item else '' }}" placeholder='مثال: 13 3/8"'>
+      </div>
+      <div class="field">
+        <label for="b-qty">الكمية <span class="req">*</span></label>
+        <input id="b-qty" type="number" name="quantity" min="0" step="0.01" required value="{{ item.quantity|num if item and item.quantity is not none else 0 }}">
+      </div>
+      <div class="field">
+        <label for="b-site">الموقع (اختياري)</label>
+        <select id="b-site" name="site_id">
+          <option value="">— غير محدد —</option>
+          {% for s in sites %}
+          <option value="{{ s.id }}" {{ 'selected' if item and item.site_id == s.id }}>{{ s.yard_name }} / {{ s.code }}{% if s.name and s.name != s.code %} — {{ s.name }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        <span class="help">اختيار الموقع يحدد اليارد تلقائياً.</span>
+      </div>
+      <div class="field">
+        <label for="b-yard">اليارد (اختياري)</label>
+        <select id="b-yard" name="yard_id">
+          <option value="">— غير محدد —</option>
+          {% for y in yards %}
+          <option value="{{ y.id }}" {{ 'selected' if item and item.yard_id == y.id }}>{{ y.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field field-full">
+        <label for="b-notes">ملاحظات</label>
+        <textarea id="b-notes" name="notes" placeholder="أي تفاصيل عن الكمية أو حالتها">{{ item.notes or '' if item else '' }}</textarea>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if mode == 'edit' else 'إضافة الصنف' }}</button>
+      <a class="btn btn-ghost" href="{{ url_for('bulk_list') }}">إلغاء</a>
+    </div>
+  </section>
+</form>
+
+{% endblock %}

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pagination, csrf with context %}
+{% block title %}الصيانات{% endblock %}
+{% block page_title %}أوامر الصيانة{% endblock %}
+{% block page_sub %}متابعة الصيانات الوقائية والطارئة وتحديث حالتها{% endblock %}
+{% block content %}
+
+<div class="summary-chips">
+  <a class="summary-chip {{ 'active' if not filters.get('status') }}" href="{{ url_for('maintenance_list') }}">
+    <span>الكل</span> <b>{{ summary.values()|sum }}</b>
+  </a>
+  {% for key, label in L.mstatus.items() %}
+  <a class="summary-chip {{ 'active' if filters.get('status') == key }}" href="{{ url_for('maintenance_list', status=key) }}">
+    {{ label|mstatus_badge }} <b>{{ summary.get(key, 0) }}</b>
+  </a>
+  {% endfor %}
+</div>
+
+<form class="filters card" method="get" action="{{ url_for('maintenance_list') }}">
+  <div class="field field-grow">
+    <label for="m-q">بحث</label>
+    <input id="m-q" type="search" name="q" value="{{ filters.get('q', '') }}" placeholder="رقم المعدة / عنوان أو وصف الصيانة">
+  </div>
+  <div class="field">
+    <label for="m-status">الحالة</label>
+    <select id="m-status" name="status">
+      <option value="">كل الحالات</option>
+      {% for key, label in L.mstatus.items() %}
+      <option value="{{ key }}" {{ 'selected' if filters.get('status') == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="m-type">نوع الصيانة</label>
+    <select id="m-type" name="mtype">
+      <option value="">كل الأنواع</option>
+      {% for key, label in L.mtype.items() %}
+      <option value="{{ key }}" {{ 'selected' if filters.get('mtype') == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="filter-actions">
+    <button class="btn btn-primary" type="submit">تطبيق</button>
+    <a class="btn btn-ghost" href="{{ url_for('maintenance_list') }}">مسح</a>
+  </div>
+</form>
+
+<div class="list-head">
+  <div class="count">عدد النتائج: <b>{{ pg.total }}</b> أمر صيانة</div>
+  <div class="form-row">
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('export_maintenance') }}">⬇ تصدير الصيانات Excel</a>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('maintenance_new') }}">＋ صيانة جديدة</a>
+  </div>
+</div>
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>المعدة</th>
+        <th>الموقع</th>
+        <th>النوع</th>
+        <th>العنوان والتفاصيل</th>
+        <th>الأولوية</th>
+        <th>الحالة</th>
+        <th>تاريخ البلاغ</th>
+        <th>التكلفة</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="muted">#{{ r.id }}</td>
+        <td>
+          <a class="serial-link" href="{{ url_for('equipment_detail', eq_id=r.equipment_id) }}">{{ r.serial_no }}</a>
+          <div class="sub">{{ r.category_name or '—' }}</div>
+        </td>
+        <td>
+          {% if r.site_code %}<span class="chip">{{ r.yard_name }} / {{ r.site_code }}</span>{% else %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td>{{ r.mtype|mtype_badge }}</td>
+        <td>
+          <a href="{{ url_for('maintenance_edit', mid=r.id) }}"><b>{{ r.title }}</b></a>
+          {% if r.description %}<div class="sub">{{ r.description }}</div>{% endif %}
+          {% if r.vendor or r.parts %}<div class="sub">{% if r.vendor %}الورشة: {{ r.vendor }}{% endif %}{% if r.parts %} · قطع: {{ r.parts }}{% endif %}</div>{% endif %}
+        </td>
+        <td>{{ r.priority|priority_badge }}</td>
+        <td>
+          <form method="post" action="{{ url_for('maintenance_status', mid=r.id) }}" class="inline-form">
+            {{ csrf() }}
+            <select name="status" class="input-sm" onchange="this.form.submit()" aria-label="تغيير حالة الصيانة">
+              {% for k, v in L.mstatus.items() %}
+              <option value="{{ k }}" {{ 'selected' if r.status == k }}>{{ v }}</option>
+              {% endfor %}
+            </select>
+            <noscript><button class="btn btn-sm btn-ghost" type="submit">حفظ</button></noscript>
+          </form>
+        </td>
+        <td class="nowrap sub">{{ r.reported_at or '—' }}</td>
+        <td class="nowrap">{{ r.cost|money }}</td>
+        <td class="actions">
+          <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_edit', mid=r.id) }}">تعديل</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="10">
+          <div class="empty"><span class="empty-ico">🛠️</span>لا توجد أوامر صيانة مطابقة. يمكنك تسجيل أمر جديد من زر «صيانة جديدة».</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{{ pagination(pg) }}
+
+{% endblock %}

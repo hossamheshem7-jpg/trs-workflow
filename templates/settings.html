@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}الإعدادات{% endblock %}
+{% block page_title %}إعدادات النظام{% endblock %}
+{% block page_sub %}تليجرام · الأونرز · الياردات · التصنيفات{% endblock %}
+{% block content %}
+
+<div class="subnav">
+  <a href="#telegram">🤖 تليجرام</a>
+  <a href="#owners">🏢 الأونرز</a>
+  <a href="#yards">🏗️ الياردات</a>
+  <a href="#categories">🏷️ التصنيفات</a>
+</div>
+
+<section class="card settings-section" id="telegram">
+  <div class="card-head">
+    <div>
+      <h2>🤖 بوت تليجرام</h2>
+      <div class="sub">يعمل البوت تلقائياً داخل التطبيق طالما ملف <code>run.py</code> شغال والتوكن صحيح ومفعّل.</div>
+    </div>
+    <span>
+      <span class="status-dot {{ 'online' if bot_online else 'offline' }}"></span>
+      <b>{{ 'متصل ويعمل' if bot_online else 'غير متصل' }}</b>
+      {% if bot_username %}<span class="chip ltr">@{{ bot_username }}</span>{% endif %}
+    </span>
+  </div>
+
+  {% if heartbeat %}<div class="help mb">آخر نبضة من البوت: {{ heartbeat|dt }}</div>{% endif %}
+  {% if not enabled %}<div class="alert alert-warning"><span>البوت غير مفعّل حالياً. أضف التوكن وفعّل الخيار بالأسفل ثم احفظ.</span></div>{% endif %}
+  {% if enabled and not token %}<div class="alert alert-warning"><span>البوت مفعّل لكن لا يوجد توكن — أضف توكن BotFather.</span></div>{% endif %}
+  {% if enabled and token and not bot_online %}<div class="alert alert-info"><span>إذا كان التوكن صحيحاً فانتظر 10–20 ثانية ثم حدّث الصفحة. تأكد أيضاً أن التطبيق يعمل عبر <code>python run.py</code> (وليس نسخة قديمة).</span></div>{% endif %}
+
+  <form method="post" action="{{ url_for('settings_telegram') }}">
+    {{ csrf() }}
+    <div class="form-grid">
+      <div class="field">
+        <label for="tg-token">Bot Token (من BotFather)</label>
+        <input id="tg-token" type="text" name="token" dir="ltr" autocomplete="off" value="{{ token }}" placeholder="123456789:AAE...">
+        <span class="help">لا تشارك التوكن مع أي شخص — من يملكه يتحكم بالبوت.</span>
+      </div>
+      <div class="field">
+        <label for="tg-org">اسم المؤسسة / النظام (يظهر في الشاشات)</label>
+        <input id="tg-org" type="text" name="org_name" value="{{ org_name }}">
+      </div>
+      <div class="field field-full">
+        <label class="check-label"><input type="checkbox" name="enabled" value="1" {{ 'checked' if enabled }}> تشغيل بوت تليجرام مع التطبيق</label>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">حفظ إعدادات تليجرام</button>
+    </div>
+  </form>
+
+  <h3 class="section-title mt">خطوات التشغيل أول مرة</h3>
+  <ol class="steps">
+    <li>افتح تليجرام وابحث عن <code>@BotFather</code> ثم أرسل <code>/newbot</code> واختر اسماً ويوزرنيم للبوت.</li>
+    <li>انسخ التوكن (Bot Token) وضعه في الحقل أعلاه، فعّل «تشغيل بوت تليجرام»، ثم احفظ.</li>
+    <li>انتظر 10–20 ثانية وحدّث الصفحة — يجب أن تظهر حالة «متصل ويعمل» واسم البوت.</li>
+    <li>لكل مستخدم: صفحة <a href="{{ url_for('profile') }}">الملف الشخصي</a> → انسخ كود الربط → أرسله للبوت بالشكل <code>/link 123456</code>.</li>
+    <li>أوامر البوت: <code>/eq</code> · <code>/site</code> · <code>/rigs</code> · <code>/maint</code> · <code>/due</code> · <code>/status</code> · <code>/move</code> · <code>/mt</code> · <code>/help</code>.</li>
+  </ol>
+</section>
+
+<section class="card settings-section" id="owners">
+  <div class="card-head">
+    <div>
+      <h2>🏢 الأونرز (Owners)</h2>
+      <div class="sub">الأونر يُورَّث من اليارد للموقع، ويمكن تخصيص أونر مختلف لأي موقع.</div>
+    </div>
+  </div>
+  <div class="table-wrap mb">
+    <table class="table settings-table">
+      <thead><tr><th>الاسم</th><th>الاسم بالإنجليزية</th><th>ملاحظات</th><th>المواقع</th><th></th></tr></thead>
+      <tbody>
+        {% for o in owners %}
+        <tr>
+          <td><input form="owner-form-{{ o.id }}" type="text" name="name" value="{{ o.name }}" required aria-label="اسم الأونر"></td>
+          <td><input form="owner-form-{{ o.id }}" type="text" name="name_en" dir="ltr" value="{{ o.name_en or '' }}" aria-label="الاسم بالإنجليزية"></td>
+          <td><input form="owner-form-{{ o.id }}" type="text" name="notes" value="{{ o.notes or '' }}" aria-label="ملاحظات"></td>
+          <td>{{ o.sites_count }}</td>
+          <td class="actions">
+            <form id="owner-form-{{ o.id }}" method="post" action="{{ url_for('owner_save') }}" class="inline-form">
+              {{ csrf() }}
+              <input type="hidden" name="id" value="{{ o.id }}">
+              <button class="btn btn-sm btn-ghost" type="submit">حفظ</button>
+            </form>
+            <form method="post" action="{{ url_for('owner_delete', oid=o.id) }}" class="inline-form" data-confirm="حذف الأونر «{{ o.name }}»؟ المواقع واليارادات المرتبطة ستصبح بدون أونر.">
+              {{ csrf() }}
+              <button class="btn btn-sm btn-danger-ghost" type="submit">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5"><div class="empty">لا يوجد أونرز.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="section-title">＋ إضافة أونر جديد</h3>
+  <form method="post" action="{{ url_for('owner_save') }}" class="form-grid cols-3">
+    {{ csrf() }}
+    <div class="field"><label>الاسم <span class="req">*</span></label><input type="text" name="name" required placeholder="مثال: بتروبيل"></div>
+    <div class="field"><label>الاسم بالإنجليزية</label><input type="text" name="name_en" dir="ltr" placeholder="Petrobil"></div>
+    <div class="field"><label>ملاحظات</label><input type="text" name="notes"></div>
+    <div class="field-full"><button class="btn btn-primary" type="submit">إضافة الأونر</button></div>
+  </form>
+</section>
+
+<section class="card settings-section" id="yards">
+  <div class="card-head">
+    <div>
+      <h2>🏗️ الياردات</h2>
+      <div class="sub">كل يارد له كود يستخدم في ربط أعمدة ملف Excel (مثل Cairo / Ghareb / Abu Rudies).</div>
+    </div>
+  </div>
+  <div class="table-wrap mb">
+    <table class="table settings-table">
+      <thead><tr><th>الاسم</th><th>الكود</th><th>الأونر</th><th>المواقع</th><th>المعدات</th><th>ملاحظات</th><th></th></tr></thead>
+      <tbody>
+        {% for y in yards %}
+        <tr>
+          <td><input form="yard-form-{{ y.id }}" type="text" name="name" value="{{ y.name }}" required aria-label="اسم اليارد"></td>
+          <td><input form="yard-form-{{ y.id }}" type="text" name="code" dir="ltr" value="{{ y.code or '' }}" required aria-label="كود اليارد"></td>
+          <td>
+            <select form="yard-form-{{ y.id }}" name="owner_id" aria-label="أونر اليارد">
+              <option value="">— بدون أونر —</option>
+              {% for o in owners %}
+              <option value="{{ o.id }}" {{ 'selected' if y.owner_id == o.id }}>{{ o.name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>{{ y.sites_count }}</td>
+          <td>{{ y.eq_count }}</td>
+          <td><input form="yard-form-{{ y.id }}" type="text" name="notes" value="{{ y.notes or '' }}" aria-label="ملاحظات"></td>
+          <td class="actions">
+            <form id="yard-form-{{ y.id }}" method="post" action="{{ url_for('yard_save') }}" class="inline-form">
+              {{ csrf() }}
+              <input type="hidden" name="id" value="{{ y.id }}">
+              <button class="btn btn-sm btn-ghost" type="submit">حفظ</button>
+            </form>
+            <form method="post" action="{{ url_for('yard_delete', yid=y.id) }}" class="inline-form" data-confirm="حذف اليارد «{{ y.name }}»؟ لا يمكن الحذف إذا كان يحتوي مواقع.">
+              {{ csrf() }}
+              <button class="btn btn-sm btn-danger-ghost" type="submit">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7"><div class="empty">لا توجد ياردات.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="section-title">＋ إضافة يارد جديد</h3>
+  <form method="post" action="{{ url_for('yard_save') }}" class="form-grid cols-3">
+    {{ csrf() }}
+    <div class="field"><label>الاسم <span class="req">*</span></label><input type="text" name="name" required placeholder="مثال: يارد السويس"></div>
+    <div class="field"><label>الكود <span class="req">*</span></label><input type="text" name="code" dir="ltr" required placeholder="Suez"></div>
+    <div class="field">
+      <label>الأونر</label>
+      <select name="owner_id">
+        <option value="">— بدون أونر —</option>
+        {% for o in owners %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field"><label>ملاحظات</label><input type="text" name="notes"></div>
+    <div class="field-full"><button class="btn btn-primary" type="submit">إضافة اليارد</button></div>
+  </form>
+</section>
+
+<section class="card settings-section" id="categories">
+  <div class="card-head">
+    <div>
+      <h2>🏷️ التصنيفات (Categories)</h2>
+      <div class="sub">ترتيب التصنيفات يتحكم في ترتيب المعدات في كل الشاشات والتقارير.</div>
+    </div>
+  </div>
+  <div class="table-wrap mb">
+    <table class="table settings-table">
+      <thead><tr><th>الاسم (English)</th><th>الاسم العربي</th><th>الترتيب</th><th>عدد المعدات</th><th></th></tr></thead>
+      <tbody>
+        {% for c in categories %}
+        <tr>
+          <td><input form="cat-form-{{ c.id }}" type="text" name="name" dir="ltr" value="{{ c.name }}" required aria-label="اسم التصنيف"></td>
+          <td><input form="cat-form-{{ c.id }}" type="text" name="name_ar" value="{{ c.name_ar or '' }}" aria-label="الاسم العربي"></td>
+          <td><input form="cat-form-{{ c.id }}" type="number" name="sort_order" value="{{ c.sort_order }}" style="max-width:90px" aria-label="الترتيب"></td>
+          <td>{{ c.eq_count }}</td>
+          <td class="actions">
+            <form id="cat-form-{{ c.id }}" method="post" action="{{ url_for('category_save') }}" class="inline-form">
+              {{ csrf() }}
+              <input type="hidden" name="id" value="{{ c.id }}">
+              <button class="btn btn-sm btn-ghost" type="submit">حفظ</button>
+            </form>
+            <form method="post" action="{{ url_for('category_delete', cid=c.id) }}" class="inline-form" data-confirm="حذف التصنيف «{{ c.name }}»؟ لا يمكن الحذف إذا كان مرتبطاً بمعدات.">
+              {{ csrf() }}
+              <button class="btn btn-sm btn-danger-ghost" type="submit">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5"><div class="empty">لا توجد تصنيفات.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="section-title">＋ إضافة تصنيف جديد</h3>
+  <form method="post" action="{{ url_for('category_save') }}" class="form-grid cols-3">
+    {{ csrf() }}
+    <div class="field"><label>الاسم (English) <span class="req">*</span></label><input type="text" name="name" dir="ltr" required placeholder="Power Units"></div>
+    <div class="field"><label>الاسم العربي</label><input type="text" name="name_ar" placeholder="وحدات الطاقة"></div>
+    <div class="field"><label>الترتيب</label><input type="number" name="sort_order" value="99"></div>
+    <div class="field-full"><button class="btn btn-primary" type="submit">إضافة التصنيف</button></div>
+  </form>
+</section>
+
+{% endblock %}

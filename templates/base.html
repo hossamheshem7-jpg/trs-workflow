@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}الرئيسية{% endblock %} · {{ org_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="{{ 'app-body' if current_user else 'auth-body' }}">
+{% if current_user %}
+{% set ep = request.endpoint or '' %}
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-logo">TRS</div>
+      <div class="brand-text">
+        <strong>TRS Workflow</strong>
+        <span>إدارة المعدات والصيانات</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="القائمة الرئيسية">
+      <span class="nav-label">المتابعة</span>
+      <a class="nav-link {{ 'active' if ep == 'dashboard' }}" href="{{ url_for('dashboard') }}">
+        <span class="nav-ico">🏠</span> لوحة المتابعة
+      </a>
+      <a class="nav-link {{ 'active' if ep in ['equipment_list', 'equipment_detail'] }}" href="{{ url_for('equipment_list') }}">
+        <span class="nav-ico">🔧</span> المعدات
+      </a>
+      <a class="nav-link {{ 'active' if ep in ['maintenance_list', 'maintenance_new', 'maintenance_edit'] }}" href="{{ url_for('maintenance_list') }}">
+        <span class="nav-ico">🛠️</span> الصيانات
+      </a>
+      <a class="nav-link {{ 'active' if ep == 'movements_list' }}" href="{{ url_for('movements_list') }}">
+        <span class="nav-ico">🚚</span> سجل الحركات
+      </a>
+
+      <span class="nav-label">المواقع والمخزون</span>
+      <a class="nav-link {{ 'active' if ep in ['sites_list', 'site_new', 'site_edit'] }}" href="{{ url_for('sites_list') }}">
+        <span class="nav-ico">📍</span> المواقع والبريمات
+      </a>
+      <a class="nav-link {{ 'active' if ep in ['bulk_list', 'bulk_new', 'bulk_edit'] }}" href="{{ url_for('bulk_list') }}">
+        <span class="nav-ico">📦</span> الكميات (Bulk)
+      </a>
+      <a class="nav-link {{ 'active' if ep == 'reports_page' }}" href="{{ url_for('reports_page') }}">
+        <span class="nav-ico">📊</span> التقارير والتصدير
+      </a>
+
+      {% if current_user.role == 'admin' %}
+      <span class="nav-label">الإدارة</span>
+      <a class="nav-link {{ 'active' if ep == 'import_page' }}" href="{{ url_for('import_page') }}">
+        <span class="nav-ico">📥</span> استيراد Excel
+      </a>
+      <a class="nav-link {{ 'active' if ep in ['users_list', 'user_new', 'user_edit'] }}" href="{{ url_for('users_list') }}">
+        <span class="nav-ico">👥</span> المستخدمين
+      </a>
+      <a class="nav-link {{ 'active' if ep == 'settings_page' }}" href="{{ url_for('settings_page') }}">
+        <span class="nav-ico">⚙️</span> الإعدادات
+      </a>
+      {% endif %}
+
+      <span class="nav-label">الحساب</span>
+      <a class="nav-link {{ 'active' if ep == 'profile' }}" href="{{ url_for('profile') }}">
+        <span class="nav-ico">👤</span> الملف الشخصي وتليجرام
+      </a>
+      <a class="nav-link" href="{{ url_for('logout') }}">
+        <span class="nav-ico">🚪</span> تسجيل الخروج
+      </a>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="sb-user">
+        <div class="avatar">{{ current_user.full_name[:1] }}</div>
+        <div>
+          <strong>{{ current_user.full_name }}</strong>
+          <span>{{ L.role.get(current_user.role, current_user.role) }}{% if current_user.yard_name %} · {{ current_user.yard_name }}{% endif %}</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="menu-btn" id="menuBtn" type="button" aria-label="فتح القائمة">☰</button>
+      <div class="topbar-title">
+        <h1>{% block page_title %}{{ self.title() }}{% endblock %}</h1>
+        <div class="sub">{% block page_sub %}إدارة ومتابعة المعدات والبريمات والصيانات الميدانية{% endblock %}</div>
+      </div>
+      <div class="topbar-user">
+        <span class="date-chip">📅 {{ today }}</span>
+        <a class="user-chip" href="{{ url_for('profile') }}" title="الملف الشخصي">
+          <span class="u-meta" style="text-align:start">
+            <strong>{{ current_user.full_name }}</strong>
+            <span>{{ L.role.get(current_user.role, current_user.role) }}{% if current_user.yard_name %} · {{ current_user.yard_name }}{% endif %}</span>
+          </span>
+          <span class="avatar">{{ current_user.full_name[:1] }}</span>
+        </a>
+      </div>
+    </header>
+
+    <main class="content">
+      {% include "_flashes.html" %}
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="footer">TRS Workflow · {{ year }} · جميع البيانات محفوظة محلياً على هذا الجهاز</footer>
+  </div>
+</div>
+{% else %}
+<main class="auth-main">
+  {% include "_flashes.html" %}
+  {{ self.content() }}
+</main>
+{% endif %}
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

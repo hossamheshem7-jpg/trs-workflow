@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}استيراد Excel{% endblock %}
+{% block page_title %}استيراد ملف Excel{% endblock %}
+{% block page_sub %}ارفع ملف المعدات بنفس قالب «TRS Equipment Asset list» — تتم قراءة كل الشيتات تلقائياً{% endblock %}
+{% block content %}
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head"><h2>📥 رفع ملف جديد</h2></div>
+    <form method="post" action="{{ url_for('import_page') }}" enctype="multipart/form-data">
+      {{ csrf() }}
+      <div class="file-drop">
+        <input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+        <button class="btn btn-primary" type="submit">استيراد الملف</button>
+      </div>
+      <div class="help mt">
+        • يجب أن يكون الملف بصيغة <code>.xlsx</code> وبنفس أعمدة القالب الحالي (Item / Description / الأعمدة حسب الشيت / Cairo / Ghareb / Abu Rudies / Inspection Date / Due Date ...).<br>
+        • إعادة استيراد نفس الملف آمنة: يتم تحديث المعدات الموجودة بنفس الرقم التسلسلي، ولا تتكرر المعدات ولا المواقع.<br>
+        • أي تغيير في موقع معدة بين عملية استيراد وأخرى يُسجَّل تلقائياً كحركة (مصدرها «استيراد Excel»).<br>
+        • أي موقع/بريمة جديدة في الأعمدة تُنشأ تلقائياً، وكذلك التصنيفات الجديدة.<br>
+        • الخلايا التي تحتوي أكثر من موقع لنفس المعدة تُعلَّم «تحتاج مراجعة» مع تسجيل الموقع الأول مؤقتاً.
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>🕘 سجل عمليات الاستيراد</h2>
+      {% if batch %}<span class="chip">معروض: #{{ batch.id }}</span>{% endif %}
+    </div>
+    {% if batches %}
+    <div class="batch-list">
+      {% for b in batches %}
+      <a class="batch-item {{ 'active' if batch and b.id == batch.id }}" href="{{ url_for('import_page', batch=b.id) }}">
+        <div>
+          <strong>#{{ b.id }} — {{ b.filename or 'ملف بدون اسم' }}</strong>
+          <span> · {{ b.user_name or '—' }}</span>
+        </div>
+        <span class="nowrap">{{ b.imported_at|dt }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty">لا توجد عمليات استيراد بعد.</div>
+    {% endif %}
+  </section>
+</div>
+
+{% if report %}
+{% set tot = report.get('totals', {}) %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>📋 تقرير الاستيراد{% if batch %} #{{ batch.id }}{% endif %}</h2>
+      <div class="sub">
+        الملف: {{ report.get('filename') or (batch.filename if batch else '—') }}
+        · التاريخ: {{ (report.get('imported_at') or (batch.imported_at if batch else ''))|dt }}
+        {% if batch and batch.user_name %}· بواسطة: {{ batch.user_name }}{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="kpi-grid cols-5">
+    <div class="kpi teal"><span class="kpi-num">{{ tot.get('serialized_rows', 0) }}</span><span class="kpi-label">صفوف معدات مقروءة</span></div>
+    <div class="kpi green"><span class="kpi-num">{{ tot.get('new', 0) }}</span><span class="kpi-label">معدات جديدة</span></div>
+    <div class="kpi blue"><span class="kpi-num">{{ tot.get('updated', 0) }}</span><span class="kpi-label">معدات محدّثة</span></div>
+    <div class="kpi slate"><span class="kpi-num">{{ tot.get('moved', 0) }}</span><span class="kpi-label">معدات منقولة</span></div>
+    <div class="kpi green"><span class="kpi-num">{{ tot.get('located', 0) }}</span><span class="kpi-label">مسكّنة بموقع</span></div>
+    <div class="kpi slate"><span class="kpi-num">{{ tot.get('unassigned', 0) }}</span><span class="kpi-label">غير مسكّنة</span></div>
+    <div class="kpi orange"><span class="kpi-num">{{ tot.get('conflicts', 0) }}</span><span class="kpi-label">تعارضات مواقع</span></div>
+    <div class="kpi amber"><span class="kpi-num">{{ tot.get('needs_inspection', 0) }}</span><span class="kpi-label">تحتاج فحص</span></div>
+    <div class="kpi teal"><span class="kpi-num">{{ tot.get('new_sites', 0) }}</span><span class="kpi-label">مواقع جديدة</span></div>
+    <div class="kpi blue"><span class="kpi-num">{{ tot.get('bulk_rows', 0) }}</span><span class="kpi-label">صفوف كميات (Bulk)</span></div>
+  </div>
+
+  {% if report.get('warnings') %}
+  <div class="alert alert-warning" style="display:block">
+    <b>⚠️ ملاحظات على الملف:</b>
+    <ul class="steps" style="margin-top:6px">
+      {% for w in report.get('warnings') %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% if report.get('errors') %}
+  <div class="alert alert-danger" style="display:block">
+    <b>⛔ أخطاء:</b>
+    <ul class="steps" style="margin-top:6px">
+      {% for e in report.get('errors') %}<li>{{ e }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if report.get('new_sites') %}
+  <h3 class="section-title">📍 مواقع / بريمات جديدة أُنشئت من الملف ({{ report.get('new_sites')|length }})</h3>
+  <div class="summary-chips">
+    {% for ns in report.get('new_sites') %}
+    <span class="summary-chip"><span class="chip">{{ ns.get('yard') }}</span> <b>{{ ns.get('code') }}</b></span>
+    {% endfor %}
+  </div>
+  <div class="help mb">راجع نوع كل موقع وأونره من <a href="{{ url_for('sites_list') }}">صفحة المواقع والبريمات</a>.</div>
+  {% endif %}
+</section>
+
+{% if report.get('conflicts') %}
+<section class="card">
+  <div class="card-head"><h2>⚠️ تعارضات المواقع ({{ report.get('conflicts')|length }})</h2></div>
+  <div class="alert alert-warning">
+    <span>هذه المعدات مكتوب لها أكثر من موقع في الملف. تم تسكينها مؤقتاً في أول موقع، ووُضعت عليها علامة «تحتاج مراجعة». راجع موقع كل معدة من صفحتها ثم اضغط «تمت المراجعة».</span>
+  </div>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>رقم المعدة</th><th>الشيت</th><th>الصف</th><th>المواقع المذكورة</th><th></th></tr></thead>
+      <tbody>
+        {% for c in report.get('conflicts') %}
+        <tr>
+          <td><code>{{ c.get('serial') }}</code></td>
+          <td>{{ c.get('sheet') }}</td>
+          <td>{{ c.get('row') }}</td>
+          <td>{{ c.get('locations') }}</td>
+          <td class="actions"><a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_list', q=c.get('serial'), review=1) }}">مراجعة</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if report.get('moved') %}
+<section class="card">
+  <div class="card-head"><h2>🚚 معدات تغيّر موقعها في هذا الاستيراد ({{ report.get('moved')|length }})</h2></div>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>رقم المعدة</th><th>من</th><th>إلى</th><th></th></tr></thead>
+      <tbody>
+        {% for mv in report.get('moved') %}
+        <tr>
+          <td><code>{{ mv.get('serial') }}</code></td>
+          <td>{{ mv.get('from') }}</td>
+          <td><b>{{ mv.get('to') }}</b></td>
+          <td class="actions"><a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_list', q=mv.get('serial')) }}">عرض</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<div class="card">
+  <div class="card-head"><h2>🗂️ تفاصيل الشيتات</h2></div>
+  <div class="table-wrap mb">
+    <table class="table compact">
+      <thead>
+        <tr><th>الشيت</th><th>التصنيف</th><th>صفوف</th><th>جديد</th><th>محدّث</th><th>منقول</th><th>مسكّن</th><th>تعارض</th></tr>
+      </thead>
+      <tbody>
+        {% for sh in report.get('sheets', []) %}
+        <tr>
+          <td>{{ sh.get('sheet') }}</td>
+          <td>{{ sh.get('category') }}</td>
+          <td>{{ sh.get('rows') }}</td>
+          <td>{{ sh.get('new') }}</td>
+          <td>{{ sh.get('updated') }}</td>
+          <td>{{ sh.get('moved') }}</td>
+          <td>{{ sh.get('located') }}</td>
+          <td>{% if sh.get('conflicts') %}<span class="badge badge-orange">{{ sh.get('conflicts') }}</span>{% else %}0{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if report.get('bulk') %}
+  <h3 class="section-title">📦 شيتات الكميات (Bulk)</h3>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>الشيت / الجدول</th><th>التصنيف</th><th>صفوف</th><th>مضاف</th><th>محدّث</th><th>إجمالي الكمية</th></tr></thead>
+      <tbody>
+        {% for b in report.get('bulk', []) %}
+        <tr>
+          <td>{{ b.get('sheet') }}</td>
+          <td><span class="chip">{{ b.get('category') }}</span></td>
+          <td>{{ b.get('rows') }}</td>
+          <td>{{ b.get('added') }}</td>
+          <td>{{ b.get('updated') }}</td>
+          <td class="num-cell">{{ b.get('total_qty')|num }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="form-actions mt">
+    <a class="btn btn-primary" href="{{ url_for('equipment_list') }}">عرض المعدات</a>
+    <a class="btn btn-ghost" href="{{ url_for('sites_list') }}">المواقع والبريمات</a>
+    <a class="btn btn-ghost" href="{{ url_for('import_page') }}">استيراد ملف آخر</a>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

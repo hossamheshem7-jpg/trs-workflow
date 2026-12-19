@@ -1,0 +1,13 @@
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="flashes">
+      {% for cat, msg in messages %}
+        {% set cls = cat if cat in ['success', 'error', 'warning', 'info'] else 'info' %}
+        <div class="flash flash-{{ cls }}" role="alert">
+          <span class="flash-msg">{{ msg }}</span>
+          <button type="button" class="flash-close" onclick="this.parentElement.remove()" aria-label="إغلاق">×</button>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}

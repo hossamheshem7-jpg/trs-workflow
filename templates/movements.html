@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pagination with context %}
+{% block title %}سجل الحركات{% endblock %}
+{% block page_title %}سجل الحركات{% endblock %}
+{% block page_sub %}كل عمليات نقل المعدات بين المواقع والبريمات — يدوياً أو من Excel أو تليجرام{% endblock %}
+{% block content %}
+
+<form class="filters card" method="get" action="{{ url_for('movements_list') }}">
+  <div class="field field-grow">
+    <label for="mv-q">بحث</label>
+    <input id="mv-q" type="search" name="q" value="{{ filters.get('q', '') }}" placeholder="رقم المعدة أو سبب النقل">
+  </div>
+  <div class="field">
+    <label for="mv-src">المصدر</label>
+    <select id="mv-src" name="source">
+      <option value="">كل المصادر</option>
+      {% for key, label in L.source.items() %}
+      <option value="{{ key }}" {{ 'selected' if filters.get('source') == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="filter-actions">
+    <button class="btn btn-primary" type="submit">تطبيق</button>
+    <a class="btn btn-ghost" href="{{ url_for('movements_list') }}">مسح</a>
+  </div>
+</form>
+
+<div class="list-head">
+  <div class="count">عدد الحركات: <b>{{ pg.total }}</b></div>
+</div>
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>التاريخ</th>
+        <th>المعدة</th>
+        <th>من</th>
+        <th></th>
+        <th>إلى</th>
+        <th>السبب</th>
+        <th>المصدر</th>
+        <th>بواسطة</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="nowrap muted">{{ r.moved_at|dt }}</td>
+        <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=r.equipment_id) }}">{{ r.serial_no }}</a></td>
+        <td>{{ r.from_yard ~ ' / ' ~ r.from_code if r.from_code else (r.from_text or 'غير مسكّن') }}</td>
+        <td class="muted">←</td>
+        <td><b>{{ r.to_yard ~ ' / ' ~ r.to_code if r.to_code else (r.to_text or 'غير مسكّن') }}</b></td>
+        <td>{{ r.reason or '—' }}</td>
+        <td><span class="chip">{{ L.source.get(r.source, r.source) }}</span></td>
+        <td>{{ r.user_name or '—' }}</td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="8">
+          <div class="empty"><span class="empty-ico">🚚</span>لا توجد حركات مسجلة مطابقة. تُسجَّل الحركات تلقائياً عند تغيير موقع أي معدة من صفحتها أو من تليجرام أو عند استيراد Excel بمواقع مختلفة.</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{{ pagination(pg) }}
+
+{% endblock %}

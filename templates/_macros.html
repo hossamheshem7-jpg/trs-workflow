@@ -1,0 +1,18 @@
+{% macro csrf() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{%- endmacro %}
+
+{% macro pagination(pg) -%}
+{% if pg and pg.pages > 1 %}
+<nav class="pagination" aria-label="ترقيم الصفحات">
+  {% if pg.has_prev %}<a class="page-btn" href="{{ pg.page_url(pg.page - 1) }}">السابق</a>{% else %}<span class="page-btn disabled">السابق</span>{% endif %}
+  {% for n in pg.page_numbers %}
+    {% if n == pg.page %}<span class="page-btn active">{{ n }}</span>{% else %}<a class="page-btn" href="{{ pg.page_url(n) }}">{{ n }}</a>{% endif %}
+  {% endfor %}
+  {% if pg.has_next %}<a class="page-btn" href="{{ pg.page_url(pg.page + 1) }}">التالي</a>{% else %}<span class="page-btn disabled">التالي</span>{% endif %}
+  <span class="page-info">صفحة {{ pg.page }} من {{ pg.pages }} · إجمالي {{ pg.total }}</span>
+</nav>
+{% elif pg and pg.total %}
+<div class="pagination"><span class="page-info">إجمالي {{ pg.total }} عنصر</span></div>
+{% endif %}
+{%- endmacro %}

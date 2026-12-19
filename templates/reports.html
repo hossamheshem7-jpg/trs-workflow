@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% block title %}التقارير{% endblock %}
+{% block page_title %}التقارير والتصدير{% endblock %}
+{% block page_sub %}ملخصات المعدات والمواقع والصيانات ومستحقات الفحص — مع تصدير Excel{% endblock %}
+{% block content %}
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>⬇ تصدير التقارير</h2>
+      <div class="sub">تُصدَّر التقارير بصيغة Excel (.xlsx) باتجاه من اليمين إلى اليسار{% if current_user.role != 'admin' %} ومقيّدة بنطاق ياردك{% endif %}</div>
+    </div>
+  </div>
+  <div class="form-row">
+    <a class="btn btn-primary" href="{{ url_for('export_full') }}">📊 التقرير الشامل (ملخص + معدات + مواقع + صيانات + حركات + كميات)</a>
+    <a class="btn btn-ghost" href="{{ url_for('export_equipment') }}">🔧 تصدير كل المعدات</a>
+    <a class="btn btn-ghost" href="{{ url_for('export_maintenance') }}">🛠️ تصدير الصيانات</a>
+    {% if current_user.role == 'admin' %}
+    <a class="btn btn-ghost" href="{{ url_for('export_equipment', unassigned=1) }}">📭 تصدير غير المسكّن فقط</a>
+    {% endif %}
+  </div>
+</section>
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head"><h2>📊 توزيع حالات المعدات</h2></div>
+    <div class="summary-chips">
+      {% for key, label in L.status.items() %}
+      {% if by_status.get(key, 0) %}
+      <a class="summary-chip" href="{{ url_for('equipment_list', status=key) }}">{{ label|status_badge }} <b>{{ by_status.get(key, 0) }}</b></a>
+      {% endif %}
+      {% endfor %}
+      {% if not by_status %}<span class="muted">لا توجد بيانات.</span>{% endif %}
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>🛠️ ملخص أوامر الصيانة</h2></div>
+    <div class="summary-chips">
+      {% for key, label in L.mstatus.items() %}
+      <a class="summary-chip" href="{{ url_for('maintenance_list', status=key) }}">{{ label|mstatus_badge }} <b>{{ maint_summary.get(key, 0) }}</b></a>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>🏗️ حسب اليارد</h2></div>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>اليارد</th><th>الأونر</th><th>عدد المواقع</th><th>عدد المعدات</th><th>تحتاج مراجعة</th><th>تحت الصيانة</th><th></th></tr></thead>
+      <tbody>
+        {% for r in by_yard %}
+        <tr>
+          <td><b>{{ r.name }}</b></td>
+          <td>{{ r.owner_name or '—' }}</td>
+          <td>{{ r.sites_count }}</td>
+          <td><b>{{ r.eq_count }}</b></td>
+          <td>{% if r.review_count %}<span class="badge badge-orange">{{ r.review_count }}</span>{% else %}0{% endif %}</td>
+          <td>{% if r.maint_count %}<span class="badge badge-warn">{{ r.maint_count }}</span>{% else %}0{% endif %}</td>
+          <td class="actions"><a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_list', yard_id=r.id) }}">المعدات</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7"><div class="empty">لا توجد بيانات.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>📍 حسب الموقع / البريمة</h2></div>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>اليارد</th><th>الكود</th><th>الاسم</th><th>النوع</th><th>الأونر</th><th>المعدات</th><th>مراجعة</th><th>صيانة</th><th>الحالة</th></tr></thead>
+      <tbody>
+        {% for r in by_site %}
+        <tr>
+          <td>{{ r.yard_name }}</td>
+          <td><a class="serial-link" href="{{ url_for('equipment_list', site_id=r.id) }}">{{ r.code }}</a></td>
+          <td>{{ r.name }}</td>
+          <td><span class="chip">{{ L.site_type.get(r.site_type, r.site_type) }}</span></td>
+          <td>{{ r.owner_name or '—' }}</td>
+          <td><b>{{ r.eq_count }}</b></td>
+          <td>{{ r.review_count }}</td>
+          <td>{{ r.maint_count }}</td>
+          <td>{{ 'نشط' if r.active else 'معطّل' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9"><div class="empty">لا توجد بيانات.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="help mt">لعرض معدات موقع معيّن استخدم صفحة <a href="{{ url_for('sites_list') }}">المواقع والبريمات</a>.</div>
+</section>
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head"><h2>🏢 حسب الأونر</h2></div>
+    <div class="table-wrap">
+      <table class="table compact">
+        <thead><tr><th>الأونر</th><th>عدد المواقع</th><th>عدد المعدات</th></tr></thead>
+        <tbody>
+          {% for r in by_owner %}
+          <tr><td>{{ r.name }}</td><td>{{ r.sites_count }}</td><td><b>{{ r.eq_count }}</b></td></tr>
+          {% else %}
+          <tr><td colspan="3"><div class="empty">لا توجد بيانات.</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>🏷️ حسب التصنيف</h2></div>
+    <div class="table-wrap">
+      <table class="table compact">
+        <thead><tr><th>التصنيف</th><th>الإجمالي</th><th>مسكّن</th><th>غير مسكّن</th><th>صيانة</th><th>فحص</th><th>مراجعة</th></tr></thead>
+        <tbody>
+          {% for r in by_category %}
+          <tr>
+            <td><b>{{ r.name_ar or r.name }}</b></td>
+            <td><b>{{ r.total }}</b></td>
+            <td>{{ r.located }}</td>
+            <td>{{ r.unassigned }}</td>
+            <td>{{ r.maint }}</td>
+            <td>{{ r.insp }}</td>
+            <td>{% if r.review %}<span class="badge badge-orange">{{ r.review }}</span>{% else %}0{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7"><div class="empty">لا توجد بيانات.</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<section class="card" id="due">
+  <div class="card-head">
+    <div>
+      <h2>⏰ مستحقة الفحص (حتى {{ limit_due }})</h2>
+      <div class="sub">المعدات التي تاريخ استحقاقها اليوم أو خلال 30 يوماً أو متأخرة — عددها {{ due_list|length }}</div>
+    </div>
+  </div>
+  {% if due_list %}
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>رقم المعدة</th><th>التصنيف</th><th>اليارد / الموقع</th><th>تاريخ الفحص</th><th>تاريخ الاستحقاق</th><th>الحالة</th></tr></thead>
+      <tbody>
+        {% for r in due_list %}
+        <tr>
+          <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=r.id) }}">{{ r.serial_no }}</a></td>
+          <td>{{ r.category_name or '—' }}</td>
+          <td>{% if r.site_code %}{{ r.yard_name }} / {{ r.site_code }}{% else %}<span class="muted">غير مسكّن</span>{% endif %}</td>
+          <td class="nowrap">{{ r.inspection_date or '—' }}</td>
+          <td class="nowrap {{ 'text-danger' if r.due_date < today else '' }}"><b>{{ r.due_date }}</b></td>
+          <td>{{ r.status|status_badge }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty"><span class="empty-ico">✅</span>لا توجد معدات مستحقة للفحص خلال 30 يوماً.</div>
+  {% endif %}
+</section>
+
+{% if current_user.role == 'admin' %}
+<section class="card" id="unassigned">
+  <div class="card-head">
+    <div>
+      <h2>📭 غير المسكّنة (بدون موقع)</h2>
+      <div class="sub">إجمالي: {{ unassigned_count }} معدة{% if unassigned_count > unassigned_list|length %} — معروض أول {{ unassigned_list|length }}{% endif %}</div>
+    </div>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_list', unassigned=1) }}">عرض الكل في صفحة المعدات</a>
+  </div>
+  {% if unassigned_list %}
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>رقم المعدة</th><th>التصنيف</th><th>الوصف</th><th>المقاس</th><th>الحالة</th><th>Remarks</th></tr></thead>
+      <tbody>
+        {% for r in unassigned_list %}
+        <tr>
+          <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=r.id) }}">{{ r.serial_no }}</a></td>
+          <td>{{ r.category_name or '—' }}</td>
+          <td>{{ r.description or '—' }}</td>
+          <td>{{ r.size or '—' }}</td>
+          <td>{{ r.status|status_badge }}</td>
+          <td class="sub">{{ r.remarks or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if unassigned_count > unassigned_list|length %}<div class="help mt">يُعرض أول 100 معدة فقط هنا — استخدم الرابط أعلاه أو التصدير لعرض الكل.</div>{% endif %}
+  {% else %}
+  <div class="empty"><span class="empty-ico">✅</span>كل المعدات مسكّنة بمواقع.</div>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>📦 ملخص الكميات (Bulk) حسب التصنيف</h2></div>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr><th>التصنيف</th><th>اليارد</th><th>عدد الصفوف</th><th>إجمالي الكمية</th></tr></thead>
+      <tbody>
+        {% for r in bulk_rows %}
+        <tr><td><span class="chip">{{ r.category }}</span></td><td>{{ r.yard_name or 'غير محدد' }}</td><td>{{ r.rows_count }}</td><td class="num-cell">{{ r.total_qty|num }}</td></tr>
+        {% else %}
+        <tr><td colspan="4"><div class="empty">لا توجد كميات مسجلة.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="help mt">التفاصيل الكاملة (المقاسات والكميات لكل صنف) في صفحة <a href="{{ url_for('bulk_list') }}">الكميات</a> وفي التقرير الشامل.</div>
+</section>
+
+{% endblock %}

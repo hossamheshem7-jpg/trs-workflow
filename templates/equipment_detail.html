@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ eq.serial_no }}{% endblock %}
+{% block page_title %}تفاصيل المعدة{% endblock %}
+{% block page_sub %}{{ eq.category_name or 'معدة' }} · {{ eq.serial_no }}{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="detail-head">
+    <div>
+      <div class="breadcrumbs"><a href="{{ url_for('equipment_list') }}">المعدات</a> / <span>{{ eq.serial_no }}</span></div>
+      <div class="detail-title">
+        <code class="serial-big">{{ eq.serial_no }}</code>
+        {{ eq.status|status_badge }}
+        {% if eq.needs_review %}<span class="badge badge-orange">⚠ يحتاج مراجعة</span>{% endif %}
+        {% if not eq.active %}<span class="badge badge-danger">معطّلة</span>{% endif %}
+      </div>
+      <div class="sub">
+        {{ eq.category_name or 'غير مصنف' }}{% if eq.category_ar and eq.category_ar != eq.category_name %} ({{ eq.category_ar }}){% endif %}
+        {% if eq.description %} — {{ eq.description }}{% endif %}
+        {% if eq.size %} — {{ eq.size }}{% endif %}
+        {% if eq.model_type %} — {{ eq.model_type }}{% endif %}
+      </div>
+    </div>
+    <div class="detail-actions">
+      <a class="btn btn-primary" href="{{ url_for('maintenance_new', equipment_id=eq.id) }}">🛠️ تسجيل صيانة</a>
+      <a class="btn btn-ghost" href="{{ url_for('equipment_list') }}">↩ القائمة</a>
+      {% if is_admin %}
+      <form method="post" action="{{ url_for('equipment_toggle', eq_id=eq.id) }}" class="inline-form"
+            data-confirm="{{ 'تعطيل هذه المعدة؟ يمكنك تفعيلها مرة أخرى لاحقاً.' if eq.active else 'إعادة تفعيل هذه المعدة؟' }}">
+        {{ csrf() }}
+        <button class="btn {{ 'btn-danger-ghost' if eq.active else 'btn-ghost' }}" type="submit">{{ 'تعطيل المعدة' if eq.active else 'تفعيل المعدة' }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if eq.needs_review %}
+<div class="alert alert-warning">
+  <span><strong>⚠️ يحتاج مراجعة:</strong> {{ eq.review_note or 'هذه المعدة مسجلة في أكثر من موقع في ملف Excel.' }}</span>
+  <span class="help">اختر الموقع الصحيح من نموذج «الموقع والحالة» وسيتم حفظه وإلغاء علامة المراجعة تلقائياً.</span>
+  <form method="post" action="{{ url_for('equipment_review', eq_id=eq.id) }}" class="inline-form">
+    {{ csrf() }}
+    <button class="btn btn-sm btn-ghost" type="submit">تمت المراجعة (إخفاء التنبيه)</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="grid-2 mb-block">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head">
+        <h2>📍 الموقع والحالة</h2>
+      </div>
+      <div class="mb">
+        {% if eq.site_code %}
+          <span class="badge badge-info">{{ eq.yard_name }} / {{ eq.site_code }}</span>
+          {% if eq.site_type %}<span class="chip">{{ L.site_type.get(eq.site_type, eq.site_type) }}</span>{% endif %}
+          {% if eq.owner_name %}<span class="chip">الأونر: {{ eq.owner_name }}</span>{% endif %}
+          {% if eq.site_name and eq.site_name != eq.site_code %}<div class="sub" style="margin-top:4px">{{ eq.site_name }}</div>{% endif %}
+        {% else %}
+          <span class="badge badge-muted">غير مسكّن — بدون موقع</span>
+        {% endif %}
+      </div>
+      <form method="post" action="{{ url_for('equipment_location', eq_id=eq.id) }}" class="form-grid">
+        {{ csrf() }}
+        <div class="field field-full">
+          <label for="loc-site">الموقع / البريمة</label>
+          <select id="loc-site" name="site_id">
+            {% if is_admin %}
+            <option value="0" {{ 'selected' if not eq.current_site_id }}>— غير مسكّن (بدون موقع) —</option>
+            {% endif %}
+            {% for s in sites %}
+            <option value="{{ s.id }}" {{ 'selected' if eq.current_site_id == s.id }}>{{ s.yard_name }} / {{ s.code }}{% if s.name and s.name != s.code %} — {{ s.name }}{% endif %} ({{ L.site_type.get(s.site_type, s.site_type) }})</option>
+            {% endfor %}
+          </select>
+          {% if not is_admin and eq.current_site_id and eq.yard_id != current_user.yard_id %}
+          <span class="help">المعدة حالياً خارج نطاق ياردك — اختر موقعاً داخل ياردك لنقلها إليه.</span>
+          {% endif %}
+          {% if not sites %}<span class="help">لا توجد مواقع نشطة متاحة — أضف موقعاً من صفحة المواقع والبريمات.</span>{% endif %}
+        </div>
+        {% set sel_status = eq.status if eq.status != 'unassigned' else 'located' %}
+        <div class="field">
+          <label for="loc-status">الحالة</label>
+          <select id="loc-status" name="status">
+            {% for key, label in L.status.items() if key != 'unassigned' %}
+            <option value="{{ key }}" {{ 'selected' if key == sel_status }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="loc-reason">سبب النقل / ملاحظة</label>
+          <input id="loc-reason" type="text" name="reason" placeholder="مثال: نقل للصيانة / احتياج الموقع">
+        </div>
+        <div class="field-full form-row">
+          <button class="btn btn-primary" type="submit">حفظ الموقع والحالة</button>
+          <span class="help">أي تغيير في الموقع يُسجَّل تلقائياً في سجل الحركات ويُرسل إشعار تليجرام عند تفعيله.</span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>📝 ملاحظات وRemarks</h2></div>
+      {% if eq.remarks %}<div class="mb"><span class="field-label">Remarks:</span> {{ eq.remarks }}</div>{% endif %}
+      {% if eq.notes %}
+        <div class="note-box">{{ eq.notes }}</div>
+      {% elif not eq.remarks %}
+        <div class="empty">لا توجد ملاحظات مسجلة. يمكنك إضافتها من نموذج التعديل بالأسفل.</div>
+      {% endif %}
+      <div class="help mt">
+        المصدر: {{ eq.source_sheet or '—' }}{% if eq.source_row %} (صف {{ eq.source_row }}){% endif %}
+        · أُضيفت: {{ eq.created_at|dt }} · آخر تحديث: {{ eq.updated_at|dt }}
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>🧾 المواصفات والبيانات</h2>
+    </div>
+    <div class="kv">
+      <div><dt>التصنيف (Category)</dt><dd>{{ eq.category_name or 'غير مصنف' }}{% if eq.category_ar and eq.category_ar != eq.category_name %} — {{ eq.category_ar }}{% endif %}</dd></div>
+      <div><dt>الأونر (Owner)</dt><dd>{{ eq.owner_name or '—' }}</dd></div>
+      <div><dt>الوصف (Description)</dt><dd>{{ eq.description or '—' }}</dd></div>
+      <div><dt>المقاس (Size)</dt><dd>{{ eq.size or '—' }}</dd></div>
+      <div><dt>النوع / الموديل (Type)</dt><dd>{{ eq.model_type or '—' }}</dd></div>
+      <div><dt>السعة (Capacity)</dt><dd>{{ eq.capacity or '—' }}</dd></div>
+      <div><dt>الماركة (Brand)</dt><dd>{{ eq.brand or '—' }}</dd></div>
+      <div><dt>الأبعاد (Dimensions)</dt><dd>{{ eq.dimensions or '—' }}</dd></div>
+      <div><dt>Engine Type</dt><dd>{{ eq.engine_type or '—' }}</dd></div>
+      <div><dt>Starter Type</dt><dd>{{ eq.starter_type or '—' }}</dd></div>
+      <div><dt>Safety Door</dt><dd>{{ eq.safety_door or '—' }}</dd></div>
+      <div><dt>Remarks</dt><dd>{{ eq.remarks or '—' }}</dd></div>
+      <div><dt>تاريخ الفحص (Inspection)</dt><dd>{{ eq.inspection_date or '—' }}</dd></div>
+      <div><dt>تاريخ الاستحقاق (Due)</dt><dd>{% if eq.due_date %}<span class="{{ 'text-danger' if eq.due_date < today else '' }}">{{ eq.due_date }}</span>{% else %}—{% endif %}</dd></div>
+      <div><dt>فئة الفحص (Inspection Category)</dt><dd>{{ eq.inspection_category or '—' }}</dd></div>
+      <div><dt>يحتاج مراجعة؟</dt><dd>{% if eq.needs_review %}<span class="badge badge-orange">نعم</span>{% else %}لا{% endif %}</dd></div>
+      {% for k, v in extra.items() %}
+      <div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<details class="card mb-block">
+  <summary>✏️ تعديل بيانات ومواصفات المعدة</summary>
+  <div class="details-body">
+    <form method="post" action="{{ url_for('equipment_edit', eq_id=eq.id) }}" class="form-grid cols-3">
+      {{ csrf() }}
+      <div class="field">
+        <label for="e-cat">التصنيف (Category)</label>
+        <select id="e-cat" name="category_id">
+          {% for c in cats %}
+          <option value="{{ c.id }}" {{ 'selected' if eq.category_id == c.id }}>{{ c.name }}{% if c.name_ar and c.name_ar != c.name %} — {{ c.name_ar }}{% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="grid-column: span 2">
+        <label for="e-desc">الوصف (Description)</label>
+        <input id="e-desc" type="text" name="description" value="{{ eq.description or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-size">المقاس (Size)</label>
+        <input id="e-size" type="text" name="size" value="{{ eq.size or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-type">النوع / الموديل (Type)</label>
+        <input id="e-type" type="text" name="model_type" value="{{ eq.model_type or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-cap">السعة (Capacity)</label>
+        <input id="e-cap" type="text" name="capacity" value="{{ eq.capacity or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-brand">الماركة (Brand)</label>
+        <input id="e-brand" type="text" name="brand" value="{{ eq.brand or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-dim">الأبعاد (Dimensions)</label>
+        <input id="e-dim" type="text" name="dimensions" value="{{ eq.dimensions or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-eng">Engine Type</label>
+        <input id="e-eng" type="text" name="engine_type" value="{{ eq.engine_type or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-start">Starter Type</label>
+        <input id="e-start" type="text" name="starter_type" value="{{ eq.starter_type or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-door">Safety Door</label>
+        <input id="e-door" type="text" name="safety_door" value="{{ eq.safety_door or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-insp">تاريخ الفحص (Inspection Date)</label>
+        <input id="e-insp" type="date" name="inspection_date" value="{{ eq.inspection_date or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-due">تاريخ الاستحقاق (Due Date)</label>
+        <input id="e-due" type="date" name="due_date" value="{{ eq.due_date or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-icat">فئة الفحص (Inspection Category)</label>
+        <input id="e-icat" type="text" name="inspection_category" value="{{ eq.inspection_category or '' }}">
+      </div>
+      <div class="field">
+        <label for="e-rem">Remarks</label>
+        <input id="e-rem" type="text" name="remarks" value="{{ eq.remarks or '' }}">
+      </div>
+      <div class="field field-full">
+        <label for="e-notes">ملاحظات (Notes)</label>
+        <textarea id="e-notes" name="notes" placeholder="أي ملاحظات تشغيلية أو فنية على المعدة">{{ eq.notes or '' }}</textarea>
+      </div>
+      <div class="field-full form-actions">
+        <button class="btn btn-primary" type="submit">حفظ التعديلات</button>
+        <span class="help">تعديل البيانات لا يغيّر الموقع أو الحالة؛ استخدم نموذج «الموقع والحالة» أعلاه للنقل.</span>
+      </div>
+    </form>
+  </div>
+</details>
+
+<section class="card">
+  <div class="card-head">
+    <h2>🛠️ سجل الصيانات ({{ maints|length }})</h2>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('maintenance_new', equipment_id=eq.id) }}">＋ تسجيل صيانة</a>
+  </div>
+  {% if maints %}
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead>
+        <tr><th>#</th><th>النوع</th><th>العنوان والتفاصيل</th><th>الحالة</th><th>الأولوية</th><th>تاريخ البلاغ</th><th>التكلفة</th><th>تحديث سريع</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for m in maints %}
+        <tr>
+          <td class="muted">#{{ m.id }}</td>
+          <td>{{ m.mtype|mtype_badge }}</td>
+          <td>
+            <a href="{{ url_for('maintenance_edit', mid=m.id) }}"><b>{{ m.title }}</b></a>
+            {% if m.description %}<div class="sub">{{ m.description }}</div>{% endif %}
+            {% if m.vendor or m.parts %}<div class="sub">{% if m.vendor %}الورشة: {{ m.vendor }}{% endif %}{% if m.parts %} · قطع: {{ m.parts }}{% endif %}</div>{% endif %}
+          </td>
+          <td>{{ m.status|mstatus_badge }}</td>
+          <td>{{ m.priority|priority_badge }}</td>
+          <td class="nowrap sub">{{ m.reported_at or '—' }}</td>
+          <td class="nowrap">{{ m.cost|money }}</td>
+          <td>
+            <form method="post" action="{{ url_for('maintenance_status', mid=m.id) }}" class="inline-form">
+              {{ csrf() }}
+              <select name="status" class="input-sm" onchange="this.form.submit()" aria-label="تغيير حالة الصيانة">
+                {% for k, v in L.mstatus.items() %}
+                <option value="{{ k }}" {{ 'selected' if m.status == k }}>{{ v }}</option>
+                {% endfor %}
+              </select>
+              <noscript><button class="btn btn-sm btn-ghost" type="submit">حفظ</button></noscript>
+            </form>
+          </td>
+          <td class="actions"><a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_edit', mid=m.id) }}">تعديل</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty"><span class="empty-ico">🛠️</span>لا توجد صيانات مسجلة لهذه المعدة بعد.</div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>🚚 سجل الحركات ({{ moves|length }})</h2>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('movements_list', q=eq.serial_no) }}">عرض في سجل الحركات</a>
+  </div>
+  {% if moves %}
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead>
+        <tr><th>التاريخ</th><th>من</th><th>إلى</th><th>السبب</th><th>المصدر</th><th>بواسطة</th></tr>
+      </thead>
+      <tbody>
+        {% for mv in moves %}
+        <tr>
+          <td class="nowrap muted">{{ mv.moved_at|dt }}</td>
+          <td>{{ mv.from_yard ~ ' / ' ~ mv.from_code if mv.from_code else (mv.from_text or 'غير مسكّن') }}</td>
+          <td>{{ mv.to_yard ~ ' / ' ~ mv.to_code if mv.to_code else (mv.to_text or 'غير مسكّن') }}</td>
+          <td>{{ mv.reason or '—' }}</td>
+          <td><span class="chip">{{ L.source.get(mv.source, mv.source) }}</span></td>
+          <td>{{ mv.user_name or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty"><span class="empty-ico">🚚</span>لا توجد حركات مسجلة لهذه المعدة. أول عملية نقل ستظهر هنا.</div>
+  {% endif %}
+</section>
+
+{% endblock %}

@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ 'تعديل صيانة' if mode == 'edit' else 'صيانة جديدة' }}{% endblock %}
+{% block page_title %}{{ 'تعديل أمر الصيانة #' ~ record.id if mode == 'edit' else 'تسجيل أمر صيانة جديد' }}{% endblock %}
+{% block page_sub %}{% if eq %}المعدة: {{ eq.serial_no }} — {{ eq.category_name or '' }}{% else %}اختر المعدة ثم أدخل تفاصيل الصيانة{% endif %}{% endblock %}
+{% block content %}
+
+{% set has = record is not none %}
+{% set v_mtype = record['mtype'] if has and 'mtype' in record.keys() and record['mtype'] else 'corrective' %}
+{% set v_priority = record['priority'] if has and 'priority' in record.keys() and record['priority'] else 'normal' %}
+{% set v_status = record['status'] if has and 'status' in record.keys() and record['status'] else 'open' %}
+{% set v_reported = record['reported_at'] if has and 'reported_at' in record.keys() and record['reported_at'] else today %}
+{% set v_started = record['started_at'] if has and 'started_at' in record.keys() and record['started_at'] else '' %}
+{% set v_completed = record['completed_at'] if has and 'completed_at' in record.keys() and record['completed_at'] else '' %}
+{% set v_cost = record['cost'] if has and 'cost' in record.keys() and record['cost'] else '' %}
+{% set v_title = record['title'] if has and 'title' in record.keys() and record['title'] else '' %}
+{% set v_desc = record['description'] if has and 'description' in record.keys() and record['description'] else '' %}
+{% set v_parts = record['parts'] if has and 'parts' in record.keys() and record['parts'] else '' %}
+{% set v_vendor = record['vendor'] if has and 'vendor' in record.keys() and record['vendor'] else '' %}
+{% set v_notes = record['notes'] if has and 'notes' in record.keys() and record['notes'] else '' %}
+
+{% if mode == 'new' %}
+<div class="alert alert-info">
+  <span>💡 عند تسجيل صيانة لمعدة مسكّنة تتحول حالتها تلقائياً إلى <b>«تحت الصيانة»</b> طالما يوجد أمر مفتوح أو جاري التنفيذ، وتعود إلى <b>«مسكّن»</b> عند إغلاق كل الأوامر المفتوحة.</span>
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('maintenance_edit', mid=record.id) if mode == 'edit' else url_for('maintenance_new') }}">
+  {{ csrf() }}
+  <section class="card">
+    <div class="card-head">
+      <h2>🔧 المعدة</h2>
+      {% if eq %}<a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_detail', eq_id=eq.id) }}">عرض بيانات المعدة</a>{% endif %}
+    </div>
+
+    {% if mode == 'new' %}
+      {% set sel_eq = (preset.id if preset else (request.form.get('equipment_id')|int if request.form.get('equipment_id') else 0)) %}
+      <div class="field">
+        <label for="mt-eq">اختر المعدة <span class="req">*</span></label>
+        <select id="mt-eq" name="equipment_id" required>
+          <option value="">— اختر المعدة —</option>
+          {% for o in eq_options %}
+          <option value="{{ o.id }}" {{ 'selected' if sel_eq == o.id }}>{{ o.serial_no }} — {{ o.category_name or 'غير مصنف' }}{% if o.site_code %} — {{ o.yard_name }} / {{ o.site_code }}{% else %} — غير مسكّن{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% if not eq_options %}<span class="help">لا توجد معدات متاحة في نطاق صلاحيتك.</span>{% endif %}
+      </div>
+    {% else %}
+      <div class="kv">
+        <div><dt>رقم المعدة</dt><dd><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=eq.id) }}">{{ eq.serial_no }}</a></dd></div>
+        <div><dt>التصنيف</dt><dd>{{ eq.category_name or 'غير مصنف' }}</dd></div>
+        <div><dt>الوصف</dt><dd>{{ eq.description or '—' }}</dd></div>
+        <div><dt>الموقع الحالي</dt><dd>{% if record.yard_name %}{{ record.yard_name }} / {{ record.site_code }}{% else %}غير مسكّن{% endif %}</dd></div>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>🛠️ تفاصيل الصيانة</h2></div>
+    <div class="form-grid cols-3">
+      <div class="field">
+        <label for="mt-type">نوع الصيانة <span class="req">*</span></label>
+        <select id="mt-type" name="mtype" required>
+          {% for key, label in L.mtype.items() %}
+          <option value="{{ key }}" {{ 'selected' if v_mtype == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="mt-priority">الأولوية</label>
+        <select id="mt-priority" name="priority">
+          {% for key, label in L.priority.items() %}
+          <option value="{{ key }}" {{ 'selected' if v_priority == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="mt-status">الحالة</label>
+        <select id="mt-status" name="status">
+          {% for key, label in L.mstatus.items() %}
+          <option value="{{ key }}" {{ 'selected' if v_status == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="field field-full">
+        <label for="mt-title">عنوان / سبب الصيانة <span class="req">*</span></label>
+        <input id="mt-title" type="text" name="title" required value="{{ v_title }}" placeholder="مثال: تغيير خرطوم هيدروليك / فحص دوري / عمرة كبرى">
+      </div>
+      <div class="field field-full">
+        <label for="mt-desc">وصف تفصيلي للأعطال أو الأعمال المطلوبة</label>
+        <textarea id="mt-desc" name="description" placeholder="اكتب تفاصيل العطل أو نطاق العمل المطلوب">{{ v_desc }}</textarea>
+      </div>
+
+      <div class="field">
+        <label for="mt-reported">تاريخ البلاغ / التسجيل</label>
+        <input id="mt-reported" type="date" name="reported_at" value="{{ v_reported }}">
+      </div>
+      <div class="field">
+        <label for="mt-started">تاريخ بدء التنفيذ</label>
+        <input id="mt-started" type="date" name="started_at" value="{{ v_started }}">
+      </div>
+      <div class="field">
+        <label for="mt-completed">تاريخ الانتهاء</label>
+        <input id="mt-completed" type="date" name="completed_at" value="{{ v_completed }}">
+        <span class="help">يُملأ تلقائياً بتاريخ اليوم عند اختيار حالة «منتهية» بدون تاريخ.</span>
+      </div>
+
+      <div class="field">
+        <label for="mt-cost">التكلفة (Cost)</label>
+        <input id="mt-cost" type="number" name="cost" min="0" step="0.01" value="{{ v_cost }}" placeholder="0.00">
+      </div>
+      <div class="field">
+        <label for="mt-vendor">الورشة / المقاول / المورد</label>
+        <input id="mt-vendor" type="text" name="vendor" value="{{ v_vendor }}" placeholder="مثال: ورشة اليارد / مقاول خارجي">
+      </div>
+      <div class="field">
+        <label for="mt-parts">قطع الغيار المستخدمة</label>
+        <input id="mt-parts" type="text" name="parts" value="{{ v_parts }}" placeholder="مثال: خرطوم 2 بوصة × 2 / سيل كيت">
+      </div>
+
+      <div class="field field-full">
+        <label for="mt-notes">ملاحظات إضافية</label>
+        <textarea id="mt-notes" name="notes" placeholder="أي ملاحظات متابعة">{{ v_notes }}</textarea>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if mode == 'edit' else 'تسجيل أمر الصيانة' }}</button>
+      <a class="btn btn-ghost" href="{{ url_for('equipment_detail', eq_id=eq.id) if eq else url_for('maintenance_list') }}">إلغاء</a>
+    </div>
+  </section>
+</form>
+
+{% endblock %}

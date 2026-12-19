@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}الكميات (Bulk){% endblock %}
+{% block page_title %}الكميات بدون أرقام تسلسلية (Bulk){% endblock %}
+{% block page_sub %}أصناف تُحصر بالعدد: Drift / Stab Guide / Thread Protectors / Air Slips Inserts{% endblock %}
+{% block content %}
+
+<div class="list-head">
+  <div class="count">إجمالي الأصناف: <b>{{ rows|length }}</b></div>
+  <a class="btn btn-primary" href="{{ url_for('bulk_new') }}">＋ إضافة صنف / كمية</a>
+</div>
+
+{% if totals %}
+<div class="kpi-grid cols-4">
+  {% for cat, qty in totals.items() %}
+  <div class="kpi teal">
+    <span class="kpi-ico">📦</span>
+    <span class="kpi-num">{{ qty|num }}</span>
+    <span class="kpi-label">{{ cat }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>التصنيف</th>
+        <th>الوصف</th>
+        <th>المقاس</th>
+        <th>الكمية</th>
+        <th>اليارد</th>
+        <th>الموقع</th>
+        <th>ملاحظات</th>
+        <th>آخر تحديث</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><span class="chip">{{ r.category }}</span></td>
+        <td>{{ r.description or '—' }}</td>
+        <td>{{ r.size or '—' }}</td>
+        <td class="num-cell">{{ r.quantity|num }}</td>
+        <td>{{ r.yard_name or '—' }}</td>
+        <td>{% if r.site_code %}<a class="serial-link" href="{{ url_for('equipment_list', site_id=r.site_id) }}">{{ r.site_code }}</a>{% else %}<span class="muted">غير محدد</span>{% endif %}</td>
+        <td><span class="sub">{{ r.notes or '—' }}</span></td>
+        <td class="nowrap sub">{{ r.updated_at|dt }}</td>
+        <td class="actions">
+          <a class="btn btn-sm btn-ghost" href="{{ url_for('bulk_edit', item_id=r.id) }}">تعديل</a>
+          <form method="post" action="{{ url_for('bulk_delete', item_id=r.id) }}" class="inline-form" data-confirm="حذف صنف «{{ r.category }} — {{ r.size or '' }}» نهائياً؟">
+            {{ csrf() }}
+            <button class="btn btn-sm btn-danger-ghost" type="submit">حذف</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="9">
+          <div class="empty"><span class="empty-ico">📦</span>لا توجد أصناف كمية مسجلة بعد. تُستورد تلقائياً من شيتات Drift وStab Guide وThread Protector وAir Slips Inserts.</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% endblock %}

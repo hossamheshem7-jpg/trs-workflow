@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pagination with context %}
+{% block title %}المعدات{% endblock %}
+{% block page_title %}المعدات{% endblock %}
+{% block page_sub %}بحث وفلترة في كل المعدات المسجلة{% endblock %}
+{% block content %}
+
+<form class="filters card" method="get" action="{{ url_for('equipment_list') }}">
+  <div class="field field-grow">
+    <label for="f-q">بحث</label>
+    <input id="f-q" type="search" name="q" value="{{ filters.get('q', '') }}" placeholder="رقم المعدة / الوصف / الماركة / Remarks">
+  </div>
+  {% if current_user.role == 'admin' %}
+  <div class="field">
+    <label for="f-yard">اليارد</label>
+    <select id="f-yard" name="yard_id">
+      <option value="">كل الياردات</option>
+      {% for y in yards %}
+      <option value="{{ y.id }}" {{ 'selected' if filters.get('yard_id') == y.id|string }}>{{ y.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <div class="field">
+    <label for="f-site">الموقع / البريمة</label>
+    <select id="f-site" name="site_id">
+      <option value="">كل المواقع</option>
+      <option value="none" {{ 'selected' if filters.get('site_id') == 'none' }}>غير مسكّن (بدون موقع)</option>
+      {% for s in sites %}
+      <option value="{{ s.id }}" {{ 'selected' if filters.get('site_id') == s.id|string }}>{{ s.yard_name }} / {{ s.code }}{% if s.site_type != 'rig' %} ({{ L.site_type.get(s.site_type, s.site_type) }}){% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="f-cat">التصنيف</label>
+    <select id="f-cat" name="category_id">
+      <option value="">كل التصنيفات</option>
+      {% for c in cats %}
+      <option value="{{ c.id }}" {{ 'selected' if filters.get('category_id') == c.id|string }}>{{ c.name }}{% if c.name_ar and c.name_ar != c.name %} — {{ c.name_ar }}{% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="f-status">الحالة</label>
+    <select id="f-status" name="status">
+      <option value="">كل الحالات</option>
+      {% for key, label in L.status.items() %}
+      <option value="{{ key }}" {{ 'selected' if filters.get('status') == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field field-check">
+    <label class="check-label"><input type="checkbox" name="review" value="1" {{ 'checked' if filters.get('review') == '1' }}> يحتاج مراجعة فقط</label>
+  </div>
+  <div class="filter-actions">
+    <button class="btn btn-primary" type="submit">تطبيق</button>
+    <a class="btn btn-ghost" href="{{ url_for('equipment_list') }}">مسح</a>
+  </div>
+</form>
+
+<div class="list-head">
+  <div class="count">عدد النتائج: <b>{{ pg.total }}</b> معدة</div>
+  <div class="form-row">
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('export_equipment', q=filters.get('q') or None, yard_id=filters.get('yard_id') or None, site_id=filters.get('site_id') or None, category_id=filters.get('category_id') or None, status=filters.get('status') or None, review=filters.get('review') or None) }}">⬇ تصدير النتائج Excel</a>
+    {% if current_user.role == 'admin' %}
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('import_page') }}">📥 استيراد Excel</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>رقم المعدة</th>
+        <th>الوصف</th>
+        <th>اليارد / الموقع</th>
+        <th>الحالة</th>
+        <th>الفحص والاستحقاق</th>
+        <th>ملاحظات</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="muted">{{ loop.index + pg.offset }}</td>
+        <td>
+          <a class="serial-link" href="{{ url_for('equipment_detail', eq_id=r.id) }}">{{ r.serial_no }}</a>
+          <div class="sub">{{ r.category_name or 'غير مصنف' }}</div>
+        </td>
+        <td>
+          {{ r.description or '—' }}
+          {% if r.size %}<div class="sub">{{ r.size }}{% if r.capacity %} · {{ r.capacity }}{% endif %}</div>{% elif r.capacity %}<div class="sub">{{ r.capacity }}</div>{% endif %}
+        </td>
+        <td>
+          {% if r.site_code %}
+            <a href="{{ url_for('equipment_list', site_id=r.current_site_id) }}"><b>{{ r.site_code }}</b></a>
+            <div class="sub">{{ r.yard_name }}</div>
+          {% else %}
+            <span class="badge badge-muted">غير مسكّن</span>
+          {% endif %}
+        </td>
+        <td>
+          {{ r.status|status_badge }}
+          {% if r.needs_review %}<div style="margin-top:3px"><span class="badge badge-orange" title="{{ r.review_note or '' }}">⚠ تعارض موقع</span></div>{% endif %}
+          {% if not r.active %}<div style="margin-top:3px"><span class="badge badge-danger">معطّلة</span></div>{% endif %}
+        </td>
+        <td class="nowrap">
+          {% if r.due_date %}
+            <span class="{{ 'text-danger' if r.due_date < today else '' }}">استحقاق: {{ r.due_date }}</span>
+          {% else %}
+            <span class="muted">لا يوجد تاريخ استحقاق</span>
+          {% endif %}
+          {% if r.inspection_date %}<div class="sub">فحص: {{ r.inspection_date }}</div>{% endif %}
+        </td>
+        <td>
+          {% if r.remarks %}<div>{{ r.remarks }}</div>{% endif %}
+          {% if r.notes %}<div class="sub">{{ r.notes }}</div>{% endif %}
+          {% if not r.remarks and not r.notes %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td class="actions">
+          <a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_detail', eq_id=r.id) }}">تفاصيل</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="8">
+          <div class="empty"><span class="empty-ico">🔍</span>لا توجد معدات مطابقة لمعايير البحث الحالية.</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{{ pagination(pg) }}
+
+{% endblock %}

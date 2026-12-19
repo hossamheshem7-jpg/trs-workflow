@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}الملف الشخصي{% endblock %}
+{% block page_title %}الملف الشخصي{% endblock %}
+{% block page_sub %}بيانات حسابك وربط تليجرام وتغيير كلمة المرور{% endblock %}
+{% block content %}
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head"><h2>👤 بيانات الحساب</h2></div>
+    <div class="kv">
+      <div><dt>الاسم الكامل</dt><dd><b>{{ user.full_name }}</b></dd></div>
+      <div><dt>اسم المستخدم</dt><dd><code>{{ user.username }}</code></dd></div>
+      <div><dt>الدور</dt><dd><span class="badge {{ 'badge-info' if user.role == 'admin' else 'badge-neutral' }}">{{ L.role.get(user.role, user.role) }}</span></dd></div>
+      <div><dt>اليارد</dt><dd>{{ current_user.yard_name or ('كل الياردات' if user.role == 'admin' else '—') }}</dd></div>
+      <div><dt>آخر دخول</dt><dd>{{ user.last_login|dt }}</dd></div>
+      <div><dt>حالة تليجرام</dt><dd>{% if user.telegram_chat_id %}<span class="badge badge-ok">مرتبط</span>{% else %}<span class="badge badge-muted">غير مرتبط</span>{% endif %}</dd></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>🤖 ربط حسابك بتليجرام</h2></div>
+    {% if user.telegram_chat_id %}
+      <div class="alert alert-success" style="display:block">
+        <b>✅ حسابك مرتبط ببوت تليجرام.</b>
+        <div class="sub" style="margin-top:4px">يمكنك الآن استخدام أوامر البوت من تليجرام: <code>/eq</code> · <code>/site</code> · <code>/maint</code> · <code>/move</code> · <code>/mt</code> ...</div>
+      </div>
+      <div class="form-row">
+        <form method="post" action="{{ url_for('profile_unlink') }}" data-confirm="إلغاء ربط تليجرام لهذا الحساب؟">
+          {{ csrf() }}
+          <button class="btn btn-danger-ghost" type="submit">إلغاء الربط الحالي</button>
+        </form>
+        <form method="post" action="{{ url_for('profile_refresh_code') }}" data-confirm="سيتم إلغاء الربط الحالي وتوليد كود جديد. متابعة؟">
+          {{ csrf() }}
+          <button class="btn btn-ghost" type="submit">توليد كود ربط جديد</button>
+        </form>
+      </div>
+    {% else %}
+      <p>افتح البوت في تليجرام وأرسل الكود التالي بعد كلمة <code>/link</code>:</p>
+      {% if link_code %}
+      <div style="text-align:center"><span class="code-big">{{ link_code }}</span></div>
+      <div class="note-box ltr" style="text-align:center">/link {{ link_code }}</div>
+      {% else %}
+      <div class="alert alert-warning"><span>لم يتم توليد كود بعد — اضغط «توليد كود ربط جديد».</span></div>
+      {% endif %}
+      <ol class="steps mt">
+        <li>تأكد أن مدير النظام أضاف توكن البوت وفعّله من صفحة الإعدادات.</li>
+        <li>افتح محادثة البوت في تليجرام واضغط Start.</li>
+        <li>أرسل: <code>/link {{ link_code or 'الكود' }}</code></li>
+        <li>سيؤكد البوت الربط، وتظهر هنا حالة «مرتبط».</li>
+      </ol>
+      <form method="post" action="{{ url_for('profile_refresh_code') }}">
+        {{ csrf() }}
+        <button class="btn btn-ghost" type="submit">توليد كود ربط جديد</button>
+      </form>
+    {% endif %}
+  </section>
+</div>
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head"><h2>🔒 تغيير كلمة المرور</h2></div>
+    <form method="post" action="{{ url_for('profile_password') }}">
+      {{ csrf() }}
+      <div class="field">
+        <label for="p-cur">كلمة المرور الحالية <span class="req">*</span></label>
+        <input id="p-cur" type="password" name="current_password" required autocomplete="current-password">
+      </div>
+      <div class="field">
+        <label for="p-new">كلمة المرور الجديدة <span class="req">*</span></label>
+        <input id="p-new" type="password" name="new_password" required minlength="6" autocomplete="new-password">
+        <span class="help">6 أحرف على الأقل.</span>
+      </div>
+      <div class="field">
+        <label for="p-conf">تأكيد كلمة المرور الجديدة <span class="req">*</span></label>
+        <input id="p-conf" type="password" name="confirm_password" required minlength="6" autocomplete="new-password">
+      </div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">تغيير كلمة المرور</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>📖 أوامر البوت السريعة</h2></div>
+    <div class="table-wrap">
+      <table class="table compact">
+        <thead><tr><th>الأمر</th><th>الوظيفة</th></tr></thead>
+        <tbody>
+          <tr><td><code>/eq SKPU 01</code></td><td>استعلام كامل عن معدة</td></tr>
+          <tr><td><code>/site MDC-9</code></td><td>حصر معدات موقع/بريمة</td></tr>
+          <tr><td><code>/rigs</code></td><td>قائمة المواقع وأعداد المعدات</td></tr>
+          <tr><td><code>/maint</code></td><td>الصيانات المفتوحة</td></tr>
+          <tr><td><code>/due</code></td><td>المستحق للفحص خلال 30 يوم</td></tr>
+          <tr><td><code>/status SKPU 01 idle</code></td><td>تحديث حالة معدة</td></tr>
+          <tr><td><code>/move SKPU 01 PN#4</code></td><td>نقل معدة لموقع</td></tr>
+          <tr><td><code>/mt SKPU 01 | corrective | تغيير خرطوم</code></td><td>تسجيل صيانة جديدة</td></tr>
+          <tr><td><code>/unassigned</code></td><td>المعدات غير المسكّنة (للأدمن)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+{% endblock %}

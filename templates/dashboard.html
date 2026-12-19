@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}لوحة المتابعة{% endblock %}
+{% block page_title %}لوحة المتابعة{% endblock %}
+{% block page_sub %}{% if yscope %}نطاق صلاحيتك: {{ current_user.yard_name or 'يارد غير محدد' }}{% else %}نظرة عامة على المعدات والمواقع والصيانات{% endif %}{% endblock %}
+{% block content %}
+
+<div class="kpi-grid">
+  <a class="kpi teal" href="{{ url_for('equipment_list') }}">
+    <span class="kpi-ico">🔧</span>
+    <span class="kpi-num">{{ total }}</span>
+    <span class="kpi-label">إجمالي المعدات</span>
+  </a>
+  <a class="kpi green" href="{{ url_for('equipment_list') }}">
+    <span class="kpi-ico">📍</span>
+    <span class="kpi-num">{{ located }}</span>
+    <span class="kpi-label">معدات مسكّنة بمواقع</span>
+  </a>
+  <a class="kpi slate" href="{{ url_for('equipment_list', unassigned=1) }}">
+    <span class="kpi-ico">📭</span>
+    <span class="kpi-num">{{ unassigned }}</span>
+    <span class="kpi-label">غير مسكّنة (بدون موقع)</span>
+  </a>
+  <a class="kpi orange" href="{{ url_for('equipment_list', review=1) }}">
+    <span class="kpi-ico">⚠️</span>
+    <span class="kpi-num">{{ review_count }}</span>
+    <span class="kpi-label">تحتاج مراجعة (تعارض مواقع)</span>
+  </a>
+  <a class="kpi amber" href="{{ url_for('reports_page') }}#due">
+    <span class="kpi-ico">⏰</span>
+    <span class="kpi-num">{{ due_count }}</span>
+    <span class="kpi-label">فحص مستحق خلال 30 يوم</span>
+  </a>
+  <a class="kpi red" href="{{ url_for('maintenance_list') }}?status=open">
+    <span class="kpi-ico">🛠️</span>
+    <span class="kpi-num">{{ open_maint_count }}</span>
+    <span class="kpi-label">أوامر صيانة مفتوحة</span>
+  </a>
+</div>
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head">
+      <h2>📊 توزيع الحالات</h2>
+      <a class="btn btn-sm btn-ghost" href="{{ url_for('equipment_list') }}">عرض المعدات</a>
+    </div>
+    {% if total %}
+    <div class="bar-list">
+      {% for key, label in L.status.items() %}
+        {% set cnt = status_counts.get(key, 0) %}
+        {% if cnt %}
+        {% set pct = (cnt * 100 / total) %}
+        <a class="bar-row" href="{{ url_for('equipment_list', status=key) }}" style="color:inherit;text-decoration:none">
+          <span class="bar-label">{{ label }}</span>
+          <span class="bar-track"><span class="bar-fill c-{{ {'located':'ok','unassigned':'muted','under_maintenance':'warn','idle':'neutral','in_transit':'info','out_of_service':'danger','needs_inspection':'orange'}.get(key, '') }}" style="width: {{ pct }}%"></span></span>
+          <span class="bar-val">{{ cnt }}</span>
+        </a>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty"><span class="empty-ico">📭</span>لا توجد معدات مسجلة بعد.</div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>🏷️ أعلى التصنيفات</h2>
+      <a class="btn btn-sm btn-ghost" href="{{ url_for('reports_page') }}">التقارير</a>
+    </div>
+    {% if top_cats %}
+    {% set max_cat = top_cats[0][1] or 1 %}
+    <div class="bar-list">
+      {% for name, cnt in top_cats[:8] %}
+      <div class="bar-row">
+        <span class="bar-label" title="{{ name }}">{{ name }}</span>
+        <span class="bar-track"><span class="bar-fill" style="width: {{ (cnt * 100 / max_cat) }}%"></span></span>
+        <span class="bar-val">{{ cnt }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% if top_cats|length > 8 %}<div class="help mt">ويوجد {{ top_cats|length - 8 }} تصنيف آخر — راجع صفحة التقارير.</div>{% endif %}
+    {% else %}
+    <div class="empty">لا توجد بيانات.</div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card mb-block">
+  <div class="card-head">
+    <div>
+      <h2>🏗️ الياردات</h2>
+      <div class="sub">اضغط على أي يارد لعرض معداته</div>
+    </div>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('sites_list') }}">المواقع والبريمات</a>
+  </div>
+  {% if yard_cards %}
+  <div class="yard-grid">
+    {% for yc in yard_cards %}
+    <a class="yard-card" href="{{ url_for('equipment_list', yard_id=yc.yard.id) }}">
+      <div class="yard-card-head">
+        <strong>{{ yc.yard.name }}</strong>
+        <span class="chip">{{ yc.yard.code }}</span>
+      </div>
+      <div class="yard-card-owner">الأونر: {{ yc.yard.owner_name or 'بدون أونر' }}</div>
+      <div class="yard-stats">
+        <div><b>{{ yc.count }}</b><span>معدة</span></div>
+        <div><b>{{ yc.sites }}</b><span>موقع</span></div>
+        <div><b>{{ yc.review }}</b><span>مراجعة</span></div>
+        <div><b>{{ yc.maint }}</b><span>صيانة</span></div>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">لا توجد ياردات.</div>
+  {% endif %}
+</section>
+
+<div class="grid-2 mb-block">
+  <section class="card">
+    <div class="card-head">
+      <h2>🛠️ أوامر الصيانة المفتوحة</h2>
+      <div class="form-row">
+        <a class="btn btn-sm btn-primary" href="{{ url_for('maintenance_new') }}">＋ صيانة جديدة</a>
+        <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_list') }}">الكل</a>
+      </div>
+    </div>
+    {% if open_maint %}
+    <div class="table-wrap">
+      <table class="table compact">
+        <thead>
+          <tr><th>#</th><th>المعدة</th><th>النوع</th><th>العنوان</th><th>الحالة</th><th>الأولوية</th></tr>
+        </thead>
+        <tbody>
+          {% for m in open_maint %}
+          <tr>
+            <td class="muted">{{ m.id }}</td>
+            <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=m.equipment_id) }}">{{ m.serial_no }}</a></td>
+            <td>{{ m.mtype|mtype_badge }}</td>
+            <td><a href="{{ url_for('maintenance_edit', mid=m.id) }}">{{ m.title }}</a></td>
+            <td>{{ m.status|mstatus_badge }}</td>
+            <td>{{ m.priority|priority_badge }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty"><span class="empty-ico">✅</span>لا توجد أوامر صيانة مفتوحة حالياً.</div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>🚚 آخر الحركات</h2>
+      <a class="btn btn-sm btn-ghost" href="{{ url_for('movements_list') }}">سجل الحركات</a>
+    </div>
+    {% if recent_moves %}
+    <div class="table-wrap">
+      <table class="table compact">
+        <thead>
+          <tr><th>التاريخ</th><th>المعدة</th><th>من</th><th>إلى</th><th>بواسطة</th></tr>
+        </thead>
+        <tbody>
+          {% for mv in recent_moves %}
+          <tr>
+            <td class="nowrap muted">{{ mv.moved_at|dt }}</td>
+            <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=mv.equipment_id) }}">{{ mv.serial_no }}</a></td>
+            <td>{{ mv.from_yard ~ ' / ' ~ mv.from_code if mv.from_code else (mv.from_text or 'غير مسكّن') }}</td>
+            <td>{{ mv.to_yard ~ ' / ' ~ mv.to_code if mv.to_code else (mv.to_text or 'غير مسكّن') }}</td>
+            <td>{{ mv.user_name or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty"><span class="empty-ico">🚚</span>لا توجد حركات مسجلة بعد. أي نقل للمعدة سيظهر هنا تلقائياً.</div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>📍 أكثر المواقع تحميلاً بالمعدات</h2>
+      <div class="sub">أعلى 12 موقع/بريمة حسب عدد المعدات</div>
+    </div>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('sites_list') }}">كل المواقع</a>
+  </div>
+  {% if sites %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>الموقع / البريمة</th><th>اليارد</th><th>النوع</th><th>الأونر</th><th>عدد المعدات</th><th>تحتاج مراجعة</th></tr>
+      </thead>
+      <tbody>
+        {% for s in sites %}
+        <tr>
+          <td><a class="serial-link" href="{{ url_for('equipment_list', site_id=s.id) }}">{{ s.code }}</a>{% if s.name and s.name != s.code %} <span class="sub">— {{ s.name }}</span>{% endif %}</td>
+          <td>{{ s.yard_name }}</td>
+          <td><span class="chip">{{ L.site_type.get(s.site_type, s.site_type) }}</span></td>
+          <td>{{ s.owner_name or '—' }}</td>
+          <td><b>{{ s.eq_count }}</b></td>
+          <td>{% if s.review_count %}<span class="badge badge-orange">{{ s.review_count }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">لا توجد مواقع مسجلة.</div>
+  {% endif %}
+  {% if last_batch %}
+  <div class="help mt">
+    آخر استيراد: {{ last_batch.imported_at|dt }} — الملف: {{ last_batch.filename or '—' }}
+    {% if current_user.role == 'admin' %}· <a href="{{ url_for('import_page', batch=last_batch.id) }}">تقرير الاستيراد</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+
+{% endblock %}

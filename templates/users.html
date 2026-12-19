@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}المستخدمين{% endblock %}
+{% block page_title %}المستخدمين والصلاحيات{% endblock %}
+{% block page_sub %}مدير العمليات يرى كل الياردات — مدير اليارد يرى يارده فقط{% endblock %}
+{% block content %}
+
+<div class="list-head">
+  <div class="count">عدد المستخدمين: <b>{{ users|length }}</b></div>
+  <a class="btn btn-primary" href="{{ url_for('user_new') }}">＋ مستخدم جديد</a>
+</div>
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>الاسم الكامل</th>
+        <th>اسم المستخدم</th>
+        <th>الدور</th>
+        <th>اليارد</th>
+        <th>تليجرام</th>
+        <th>الحالة</th>
+        <th>آخر دخول</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for u in users %}
+      <tr>
+        <td><b>{{ u.full_name }}</b></td>
+        <td><code>{{ u.username }}</code></td>
+        <td>
+          {% if u.role == 'admin' %}<span class="badge badge-info">{{ L.role.get(u.role, u.role) }}</span>
+          {% else %}<span class="badge badge-neutral">{{ L.role.get(u.role, u.role) }}</span>{% endif %}
+        </td>
+        <td>{{ u.yard_name or ('كل الياردات' if u.role == 'admin' else '—') }}</td>
+        <td>
+          {% if u.telegram_chat_id %}<span class="badge badge-ok">مرتبط</span>
+          {% else %}<span class="badge badge-muted">غير مرتبط</span>{% endif %}
+        </td>
+        <td>{% if u.active %}<span class="badge badge-ok">نشط</span>{% else %}<span class="badge badge-danger">معطّل</span>{% endif %}</td>
+        <td class="nowrap sub">{{ u.last_login|dt }}</td>
+        <td class="actions">
+          <a class="btn btn-sm btn-ghost" href="{{ url_for('user_edit', user_id=u.id) }}">تعديل</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8"><div class="empty">لا يوجد مستخدمون.</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="alert alert-info mt">
+  <span>🔐 كل مستخدم يربط حسابه بتليجرام من صفحة «الملف الشخصي» عبر كود ربط، ثم يرسل <code>/link الكود</code> للبوت. لا تشارك كلمة المرور مع أي شخص.</span>
+</div>
+
+{% endblock %}

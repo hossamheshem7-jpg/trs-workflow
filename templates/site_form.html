@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ 'تعديل موقع' if mode == 'edit' else 'إضافة موقع' }}{% endblock %}
+{% block page_title %}{{ 'تعديل الموقع / البريمة' if mode == 'edit' else 'إضافة موقع / بريمة جديدة' }}{% endblock %}
+{% block page_sub %}{% if site %}{{ site.code }} — {{ site.name }}{% else %}اختر اليارد وأدخل بيانات الموقع أو البريمة{% endif %}{% endblock %}
+{% block content %}
+
+{% if site %}
+  {% set sel_yard = site.yard_id %}
+{% elif request.args.get('yard_id') %}
+  {% set sel_yard = request.args.get('yard_id')|int %}
+{% elif yards|length == 1 %}
+  {% set sel_yard = yards[0].id %}
+{% else %}
+  {% set sel_yard = 0 %}
+{% endif %}
+
+<form method="post" action="{{ url_for('site_edit', site_id=site.id) if mode == 'edit' else url_for('site_new') }}">
+  {{ csrf() }}
+  <section class="card">
+    <div class="card-head"><h2>📍 بيانات الموقع</h2></div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="s-yard">اليارد <span class="req">*</span></label>
+        <select id="s-yard" name="yard_id" required {{ 'disabled' if mode == 'edit' and current_user.role != 'admin' }}>
+          <option value="">— اختر اليارد —</option>
+          {% for y in yards %}
+          <option value="{{ y.id }}" {{ 'selected' if sel_yard == y.id }}>{{ y.name }} ({{ y.code }})</option>
+          {% endfor %}
+        </select>
+        {% if mode == 'edit' and current_user.role != 'admin' %}
+        <input type="hidden" name="yard_id" value="{{ site.yard_id }}">
+        <span class="help">لا يمكن تغيير اليارد إلا لمدير العمليات والصيانة.</span>
+        {% endif %}
+      </div>
+      <div class="field">
+        <label for="s-code">كود الموقع / البريمة <span class="req">*</span></label>
+        <input id="s-code" type="text" name="code" required value="{{ site.code if site else (request.form.get('code') or '') }}" placeholder="مثال: MDC-9 أو NPSCO#1 أو YARD">
+        <span class="help">كود مختصر فريد داخل نفس اليارد (يظهر في كل الشاشات والتقارير).</span>
+      </div>
+      <div class="field">
+        <label for="s-name">اسم الموقع / البريمة</label>
+        <input id="s-name" type="text" name="name" value="{{ site.name if site else (request.form.get('name') or '') }}" placeholder="مثال: بريمة MDC-9 — أو اتركه فارغاً لاستخدام الكود">
+      </div>
+      <div class="field">
+        <label for="s-type">النوع</label>
+        <select id="s-type" name="site_type">
+          {% for key, label in L.site_type.items() %}
+          <option value="{{ key }}" {{ 'selected' if (site.site_type if site else 'rig') == key }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-owner">الأونر (Owner)</label>
+        <select id="s-owner" name="owner_id">
+          <option value="">— بدون أونر (يرث أونر اليارد) —</option>
+          {% for o in owners %}
+          <option value="{{ o.id }}" {{ 'selected' if site and site.owner_id == o.id }}>{{ o.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="check-label" style="margin-top:26px">
+          <input type="checkbox" name="active" value="1" {{ 'checked' if not site or site.active }}> الموقع نشط (يظهر في الاختيارات)
+        </label>
+      </div>
+      <div class="field field-full">
+        <label for="s-notes">ملاحظات</label>
+        <textarea id="s-notes" name="notes" placeholder="أي تفاصيل عن الموقع أو البريمة">{{ site.notes or '' if site else '' }}</textarea>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if mode == 'edit' else 'إضافة الموقع' }}</button>
+      <a class="btn btn-ghost" href="{{ url_for('sites_list') }}">إلغاء</a>
+    </div>
+  </section>
+</form>
+
+{% endblock %}

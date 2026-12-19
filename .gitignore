@@ -1,0 +1,16 @@
+# Runtime data & secrets (database contains bot token + password hashes)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Environment / editor
+.env
+.idea/
+.vscode/

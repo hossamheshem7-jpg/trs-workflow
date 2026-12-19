@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}تسجيل الدخول{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-brand">
+      <div class="brand-logo big">TRS</div>
+      <h1>TRS Workflow</h1>
+      <p>نظام إدارة ومتابعة المعدات والبريمات والصيانات</p>
+    </div>
+    <form method="post" action="{{ url_for('login', next=request.args.get('next')) }}" class="login-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="username">اسم المستخدم</label>
+        <input id="username" name="username" type="text" required autofocus autocomplete="username"
+               value="{{ request.form.get('username', '') }}" placeholder="اكتب اسم المستخدم">
+      </div>
+      <div class="field">
+        <label for="password">كلمة المرور</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="اكتب كلمة المرور">
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">دخول إلى النظام</button>
+    </form>
+    <div class="login-hint">
+      أول تشغيل؟ استخدم <code>admin</code> / <code>admin123</code> ثم غيّر كلمة المرور من الملف الشخصي.
+    </div>
+  </div>
+
+  <div class="login-features">
+    <div class="login-feature">
+      <span class="fi">🔧</span>
+      <strong>حصر المعدات بالكامل</strong>
+      <span>أرقام تسلسلية، تصنيفات، مواقع، حالات، وتواريخ الفحص والاستحقاق لكل معدة.</span>
+    </div>
+    <div class="login-feature">
+      <span class="fi">📍</span>
+      <strong>مواقع وبريمات قابلة للإضافة</strong>
+      <span>أضف البريمات والمواقع يدوياً أو استوردها من Excel، مع نطاق صلاحية لكل يارد.</span>
+    </div>
+    <div class="login-feature">
+      <span class="fi">🛠️</span>
+      <strong>أوامر صيانة وسجل حركات</strong>
+      <span>سجّل الصيانات الوقائية والطارئة وتابع التكلفة وقطع الغيار، مع تتبع كل نقل للمعدة.</span>
+    </div>
+    <div class="login-feature">
+      <span class="fi">🤖</span>
+      <strong>بوت تليجرام وتقارير Excel</strong>
+      <span>استعلام وتحديث من الميدان عبر تليجرام، وتصدير تقارير جاهزة بصيغة Excel.</span>
+    </div>
+  </div>
+</div>
+<div class="login-foot">TRS Workflow · {{ year }}</div>
+{% endblock %}
