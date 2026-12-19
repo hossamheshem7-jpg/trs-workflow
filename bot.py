@@ -212,6 +212,252 @@ def _resolve_equipment(conn, user, q):
     return None, "لم أجد المعدة المطلوبة (أو خارج نطاق صلاحيتك)."
 
 
+# ----------------------------------------------------------------------------
+# free-text maintenance reports (Arabic natural language)
+# ----------------------------------------------------------------------------
+_DIACRITICS_RE = re.compile(r"[\u064B-\u0652\u0640\u0670]")
+_AR_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي"})
+_AR_FLEX = {
+    "ا": "[اأإآٱ]", "أ": "[اأإآٱ]", "إ": "[اأإآٱ]", "آ": "[اأإآٱ]",
+    "ة": "[ةه]", "ه": "[ةه]", "ى": "[ىي]", "ي": "[ىي]",
+}
+_REPORT_FILLER_RE = re.compile(
+    r"^\s*(?:و\s*)?(?:تم\s+عمل\s+صيان[ةه](?:\s+(?:ليها|لها|للمعدة|عليها|لـ?ها))?"
+    r"|تم\s+عمل\s+(?:لها|ليها)\s+صيان[ةه]|تم\s+صيان[ةه](?:\s+(?:ليها|لها))?"
+    r"|عمل\s+صيان[ةه](?:\s+(?:ليها|لها))?|صيان[ةه]\s+(?:لها|ليها))\s*[:\-،,]?\s*"
+)
+_PENDING_WORDS = (
+    "محتاج", "عايز", "عاوز", "مطلوب", "لازم", "سيتم", "هيعمل", "هيتعمل",
+    "لسه", "لم يتم", "هيتم", "يحتاج",
+)
+_PREVENTIVE_WORDS = ("فلتر", "فلاتر", "زيت", "زيوت", "شحم", "تشحيم", "تبديل", "تغيير", "تغير", "دوريه", "خدمه")
+
+
+def _ar_fold(text):
+    t = _DIACRITICS_RE.sub("", str(text or ""))
+    t = t.translate(_AR_FOLD)
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def _flex_pattern(text):
+    """Regex for Arabic text tolerant to hamza/ta-marbuta/ya variants and extra spaces."""
+    words = str(text or "").split()
+    pats = []
+    for w in words:
+        pats.append("".join(_AR_FLEX.get(ch, re.escape(ch)) for ch in w))
+    return r"\s+".join(pats)
+
+
+def _serial_pattern(serial_no):
+    words = str(serial_no or "").split()
+    return r"(?<![A-Za-z0-9])" + r"\s*".join(re.escape(w) for w in words) + r"(?![A-Za-z0-9])"
+
+
+def _find_equipment_in_text(conn, user, text):
+    """Return equipment rows whose serial number appears in the free text (best match first)."""
+    scope_sql, scope_params = _scope(user, "s")
+    rows = conn.execute(_eq_select() + " WHERE e.active = 1" + scope_sql, scope_params).fetchall()
+    found = []
+    for r in rows:
+        if not r["serial_no"]:
+            continue
+        m = re.search(_serial_pattern(r["serial_no"]), text, re.IGNORECASE)
+        if m:
+            found.append((len(m.group(0)), r))
+    found.sort(key=lambda x: -x[0])
+    return [r for _, r in found]
+
+
+def _find_site_in_text(conn, user, text):
+    """Return the site whose name/code is mentioned in the free text (longest match), or None."""
+    scope_sql, scope_params = _scope(user, "s")
+    rows = conn.execute(
+        "SELECT s.*, y.name AS yard_name FROM sites s JOIN yards y ON y.id = s.yard_id WHERE s.active = 1" + scope_sql,
+        scope_params,
+    ).fetchall()
+    norm_text = _ar_fold(text)
+    best = None
+    best_len = 0
+    for s in rows:
+        for cand in (s["name"], s["code"]):
+            if not cand:
+                continue
+            cand_s = str(cand).strip()
+            if len(cand_s) < 2:
+                continue
+            if cand_s.isascii():
+                pat = r"(?<![a-z0-9])" + re.escape(cand_s.lower()) + r"(?![a-z0-9])"
+                matched = bool(re.search(pat, norm_text, re.IGNORECASE))
+            else:
+                matched = _ar_fold(cand_s) in norm_text
+            clen = len(_ar_fold(cand_s))
+            if matched and clen > best_len:
+                best = s
+                best_len = clen
+    return best
+
+
+def _extract_parts(text):
+    items = []
+
+    def add(item):
+        item = re.sub(r"\s+", " ", item).strip(" .،,-+")
+        if item and item not in items and not any(item in x for x in items):
+            items.append(item)
+
+    for m in re.finditer(
+        r"(\d+(?:[.,]\d+)?)\s*(لتر|لترا|ليتر|liter|litre|كيلو|كجم|كيلوجرام|متر)\s*"
+        r"((?:[^\W\d_]+(?:\s+(?![وف][^\W\d_]+\b)[^\W\d_]+){0,2})?)",
+        text,
+        re.IGNORECASE,
+    ):
+        qty, unit, item = m.group(1), m.group(2), (m.group(3) or "").strip()
+        add(f"{qty} {unit} {item}".strip())
+    for m in re.finditer(r"فلتر(?:\s+(?![وف][^\W\d_]+\b)[^\W\d_]+)?", text):
+        add(m.group(0))
+    for m in re.finditer(
+        r"زيت\s+(?:الماتور|ماتور|الهيدروليك|هيدروليك|المحرك|محرك|الفتيس|فتيس|الجاز|جاز|الديزل|ديزل|الفرامل|فرامل|الباور|باور)",
+        text,
+    ):
+        add(m.group(0))
+    for m in re.finditer(r"شحم|تشحيم", text):
+        add(m.group(0))
+    return " + ".join(items)
+
+
+def _detect_mtype(text):
+    t = _ar_fold(text)
+    if any(k in t for k in ("كبري", "عمره", "overhaul")):
+        return "major"
+    if any(k in t for k in ("فحص", "اختبار", "inspection")):
+        return "inspection"
+    if any(k in t for k in ("وقايه", "preventive")):
+        return "preventive"
+    if any(k in t for k in ("طاريه", "علاجيه", "corrective")):
+        return "corrective"
+    if any(k in t for k in _PREVENTIVE_WORDS):
+        return "preventive"
+    return "corrective"
+
+
+def _handle_report(conn, token, chat_id, user, raw_text):
+    """Parse a free-text maintenance report and save it to the website DB."""
+    text = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    hint = (
+        "اكتب رقم المعدة مع وصف العمل، مثال:\n"
+        "<code>SKPU 40 متواجدة بأبو سنان وتم تغيير فلتر الزيت وإضافة 18 لتر زيت هيدروليك</code>"
+    )
+    if not text:
+        send_message(token, chat_id, hint)
+        return True
+    eqs = _find_equipment_in_text(conn, user, text)
+    if not eqs:
+        send_message(token, chat_id, "لم أجد رقم معدة معروفاً في رسالتك.\n" + hint)
+        return True
+    if len(eqs) > 1:
+        names = "، ".join(f"<code>{esc(e['serial_no'])}</code>" for e in eqs[:5])
+        send_message(token, chat_id, f"الرسالة تحتوي أكثر من معدة: {names}\nاكتب تقريراً لمعدة واحدة في كل رسالة.")
+        return True
+    eq = eqs[0]
+    site = _find_site_in_text(conn, user, text)
+
+    work = re.sub(_serial_pattern(eq["serial_no"]), " ", text, flags=re.IGNORECASE)
+    if site:
+        alts = [p for p in (
+            _flex_pattern(site["name"]) if site["name"] else "",
+            _flex_pattern(site["code"]) if site["code"] else "",
+        ) if p]
+        if alts:
+            work = re.sub(
+                r"(?:(?:متواجد[ةه]?|موجود[ةه]?)\s*)?(?:في\s+|ب)?\s*(?:" + "|".join(alts) + ")",
+                " ", work, flags=re.IGNORECASE,
+            )
+    work = re.sub(r"\s+", " ", work).strip()
+    prev = None
+    while prev != work:
+        prev = work
+        work = _REPORT_FILLER_RE.sub("", work).strip()
+    work = re.sub(r"^[و،,.\-:]+\s*", "", work).strip(" .،,-:")
+    if len(work) < 2:
+        send_message(token, chat_id, f"وجدت المعدة <code>{esc(eq['serial_no'])}</code> لكن لم أجد وصف العمل.\n" + hint)
+        return True
+
+    title = work if len(work) <= 200 else work[:197] + "…"
+    folded = _ar_fold(work)
+    pending = any(w in folded for w in _PENDING_WORDS)
+    mtype = _detect_mtype(work)
+    parts = _extract_parts(work)
+    status = "open" if pending else "done"
+    today = date.today().isoformat()
+    now = D.now_str()
+    new_site_id = site["id"] if site else eq["current_site_id"]
+    cur = conn.execute(
+        "INSERT INTO maintenance(equipment_id, site_id, mtype, title, description, status, priority, "
+        "reported_at, started_at, completed_at, cost, parts, vendor, notes, created_by, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (eq["id"], new_site_id, mtype, title, text, status, "normal", today, today,
+         None if pending else today, 0, parts, "", "", user["id"], now, now),
+    )
+    mid = cur.lastrowid
+
+    moved = False
+    to_text = None
+    if site and eq["current_site_id"] != site["id"]:
+        from_id = eq["current_site_id"]
+        from_text = D.site_label(conn, from_id)
+        to_text = f"{site['yard_name']} / {site['code']}"
+        conn.execute(
+            "INSERT INTO movements(equipment_id, from_site_id, to_site_id, from_text, to_text, moved_at, reason, source, created_by) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (eq["id"], from_id, site["id"], from_text, to_text, now,
+             "تحديث موقع من تقرير صيانة عبر تليجرام", "bot", user["id"]),
+        )
+        conn.execute(
+            "UPDATE equipment SET current_site_id = ?, status = ?, needs_review = 0, review_note = NULL, updated_at = ? WHERE id = ?",
+            (site["id"], "needs_inspection" if eq["status"] == "needs_inspection" else "located", now, eq["id"]),
+        )
+        moved = True
+
+    # keep equipment status in sync with open maintenance records (same rule as the web app)
+    cur_eq = conn.execute("SELECT status, current_site_id FROM equipment WHERE id = ?", (eq["id"],)).fetchone()
+    open_count = conn.execute(
+        "SELECT COUNT(*) AS c FROM maintenance WHERE equipment_id = ? AND status IN ('open', 'in_progress')", (eq["id"],)
+    ).fetchone()["c"]
+    new_status = cur_eq["status"]
+    if open_count > 0 and cur_eq["current_site_id"]:
+        new_status = "under_maintenance"
+    elif cur_eq["status"] == "under_maintenance" and open_count == 0:
+        new_status = "located" if cur_eq["current_site_id"] else "unassigned"
+    if new_status != cur_eq["status"]:
+        conn.execute("UPDATE equipment SET status = ?, updated_at = ? WHERE id = ?", (new_status, now, eq["id"]))
+    conn.commit()
+
+    if site:
+        where = f"{site['yard_name']} / {site['code']}"
+        if site["name"] and site["name"] != site["code"]:
+            where += f" — {site['name']}"
+    else:
+        where = _where_clause(eq)
+    lines = [
+        f"✅ <b>تم تسجيل تقرير الصيانة #{mid}</b>",
+        f"<b>المعدة:</b> <code>{esc(eq['serial_no'])}</code> — {esc(eq['category_name'] or '')}",
+        f"<b>النوع:</b> {esc(D.MTYPE_LABELS.get(mtype, mtype))}",
+        f"<b>الأعمال:</b> {esc(title)}",
+    ]
+    if parts:
+        lines.append(f"<b>القطع:</b> {esc(parts)}")
+    lines.append(f"<b>الموقع:</b> {esc(where)}")
+    if pending:
+        lines.append("<b>الحالة:</b> 🔴 مفتوحة (تحت الصيانة — لم تُنتهَ بعد)")
+    else:
+        lines.append(f"<b>الحالة:</b> 🟢 منتهية (done) — {today}")
+    if moved:
+        lines.append(f"🚚 <b>تم تحديث موقع المعدة</b> إلى: {esc(to_text)}")
+    lines.append(f"لعرض التفاصيل: /eq {esc(eq['serial_no'])}")
+    send_message(token, chat_id, "\n".join(lines))
+    return True
+
+
 def _help_text(linked=True):
     base = (
         "<b>أوامر البوت:</b>\n"
@@ -225,6 +471,9 @@ def _help_text(linked=True):
         "/move رقم المعدة كود_الموقع — نقل معدة (مثال: <code>/move SKPU 01 PN#4</code>)\n"
         "/mt رقم المعدة | النوع | الوصف — تسجيل صيانة (النوع: corrective / preventive / major / inspection)\n"
         "/addrig [اليارد] الكود [الاسم] — إضافة بريمة/موقع (للأدمن: اكتب اليارد أولاً)\n"
+        "\n✍️ <b>أو اكتب تقرير صيانة بأسلوبك مباشرة</b> (برقم المعدة في أي مكان):\n"
+        "<code>SKPU 40 متواجدة بأبو سنان وتم تغيير فلتر الزيت وإضافة 18 لتر زيت هيدروليك</code>\n"
+        "يُسجَّل تلقائياً: المعدة، الموقع، النوع، القطع، والحالة (منتهية — أو مفتوحة لو كتبت «محتاج / مطلوب / لازم»)\n"
     )
     if linked:
         return base + "\n/link كود — إعادة ربط الحساب"
@@ -459,7 +708,13 @@ def handle_update(token, update):
                 f"لعرضه: <code>/site {esc(code)}</code>",
             )
 
+        elif cmd in ("/report", "/تقرير"):
+            _handle_report(conn, token, chat_id, user, args)
+
         elif cmd in ("/maint", "/maintenance", "/صيانة"):
+            if args:
+                _handle_report(conn, token, chat_id, user, args)
+                return
             scope_sql, scope_params = _scope(user, "cur")
             rows = conn.execute(
                 f"""SELECT m.*, e.serial_no, y.name AS yard_name, s.code AS site_code
@@ -562,6 +817,9 @@ def handle_update(token, update):
             send_message(token, chat_id, f"✅ تم نقل <code>{esc(eq['serial_no'])}</code> من {esc(from_text or 'غير مسكّن')} إلى <b>{esc(to_text)}</b>")
 
         elif cmd in ("/mt", "/maintenance_new", "/صيانة_جديدة"):
+            if args and "|" not in args:
+                _handle_report(conn, token, chat_id, user, args)
+                return
             parts = [p.strip() for p in args.split("|")] if args else []
             if not parts or not parts[0]:
                 send_message(token, chat_id, "الصيغة: <code>/mt SKPU 01 | corrective | تغيير خرطوم</code>")
@@ -601,7 +859,10 @@ def handle_update(token, update):
             )
 
         else:
-            send_message(token, chat_id, _help_text(True))
+            if not cmd:
+                _handle_report(conn, token, chat_id, user, text)
+            else:
+                send_message(token, chat_id, _help_text(True))
 
     except Exception:
         traceback.print_exc()
