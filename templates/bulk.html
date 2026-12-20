@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf with context %}
+{% from "_macros.html" import csrf, loc_badge with context %}
 {% block title %}الكميات (Bulk){% endblock %}
 {% block page_title %}الكميات بدون أرقام تسلسلية (Bulk){% endblock %}
 {% block page_sub %}أصناف تُحصر بالعدد: Drift / Stab Guide / Thread Protectors / Air Slips Inserts{% endblock %}
@@ -45,7 +45,7 @@
         <td>{{ r.size or '—' }}</td>
         <td class="num-cell">{{ r.quantity|num }}</td>
         <td>{{ r.yard_name or '—' }}</td>
-        <td>{% if r.site_code %}<a class="serial-link" href="{{ url_for('equipment_list', site_id=r.site_id) }}">{{ r.site_code }}</a>{% else %}<span class="muted">غير محدد</span>{% endif %}</td>
+        <td>{% if r.site_code %}{{ loc_badge(r.site_id, r.site_code, yard=r.yard_name, href=url_for('equipment_list', site_id=r.site_id)) }}{% else %}<span class="loc-none">غير محدد</span>{% endif %}</td>
         <td><span class="sub">{{ r.notes or '—' }}</span></td>
         <td class="nowrap sub">{{ r.updated_at|dt }}</td>
         <td class="actions">

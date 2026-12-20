@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import pagination with context %}
+{% from "_macros.html" import pagination, loc_badge with context %}
 {% block title %}المعدات{% endblock %}
 {% block page_title %}المعدات{% endblock %}
 {% block page_sub %}بحث وفلترة في كل المعدات المسجلة{% endblock %}
@@ -96,10 +96,10 @@
         </td>
         <td>
           {% if r.site_code %}
-            <a href="{{ url_for('equipment_list', site_id=r.current_site_id) }}"><b>{{ r.site_code }}</b></a>
+            {{ loc_badge(r.current_site_id, r.site_code, name=r.site_name, href=url_for('equipment_list', site_id=r.current_site_id)) }}
             <div class="sub">{{ r.yard_name }}</div>
           {% else %}
-            <span class="badge badge-muted">غير مسكّن</span>
+            {{ loc_badge(None) }}
           {% endif %}
         </td>
         <td>

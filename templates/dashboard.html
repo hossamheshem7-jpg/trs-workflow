@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import loc_badge with context %}
 {% block title %}لوحة المتابعة{% endblock %}
 {% block page_title %}لوحة المتابعة{% endblock %}
 {% block page_sub %}{% if yscope %}نطاق صلاحيتك: {{ current_user.yard_name or 'يارد غير محدد' }}{% else %}نظرة عامة على المعدات والمواقع والصيانات{% endif %}{% endblock %}
@@ -166,8 +167,8 @@
           <tr>
             <td class="nowrap muted">{{ mv.moved_at|dt }}</td>
             <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=mv.equipment_id) }}">{{ mv.serial_no }}</a></td>
-            <td>{{ mv.from_yard ~ ' / ' ~ mv.from_code if mv.from_code else (mv.from_text or 'غير مسكّن') }}</td>
-            <td>{{ mv.to_yard ~ ' / ' ~ mv.to_code if mv.to_code else (mv.to_text or 'غير مسكّن') }}</td>
+            <td>{% if mv.from_site_id and mv.from_code %}{{ loc_badge(mv.from_site_id, mv.from_code, yard=mv.from_yard) }}{% elif mv.from_text %}<span class="loc loc-plain">{{ mv.from_text }}</span>{% else %}{{ loc_badge(None) }}{% endif %}</td>
+            <td>{% if mv.to_site_id and mv.to_code %}{{ loc_badge(mv.to_site_id, mv.to_code, yard=mv.to_yard) }}{% elif mv.to_text %}<span class="loc loc-plain">{{ mv.to_text }}</span>{% else %}{{ loc_badge(None) }}{% endif %}</td>
             <td>{{ mv.user_name or '—' }}</td>
           </tr>
           {% endfor %}
@@ -197,7 +198,7 @@
       <tbody>
         {% for s in sites %}
         <tr>
-          <td><a class="serial-link" href="{{ url_for('equipment_list', site_id=s.id) }}">{{ s.code }}</a>{% if s.name and s.name != s.code %} <span class="sub">— {{ s.name }}</span>{% endif %}</td>
+          <td>{{ loc_badge(s.id, s.code, name=s.name, href=url_for('equipment_list', site_id=s.id)) }}{% if s.name and s.name != s.code %} <span class="sub">— {{ s.name }}</span>{% endif %}</td>
           <td>{{ s.yard_name }}</td>
           <td><span class="chip">{{ L.site_type.get(s.site_type, s.site_type) }}</span></td>
           <td>{{ s.owner_name or '—' }}</td>

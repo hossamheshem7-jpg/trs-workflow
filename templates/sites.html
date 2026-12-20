@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf with context %}
+{% from "_macros.html" import csrf, loc_badge with context %}
 {% block title %}المواقع والبريمات{% endblock %}
 {% block page_title %}المواقع والبريمات{% endblock %}
 {% block page_sub %}إدارة البريمات والمواقع واليارادات — يمكنك إضافة أو تعديل أي بريمة أو موقع في أي وقت{% endblock %}
@@ -40,7 +40,7 @@
       <tbody>
         {% for s in ysites %}
         <tr>
-          <td><a class="serial-link" href="{{ url_for('equipment_list', site_id=s.id) }}">{{ s.code }}</a></td>
+          <td>{{ loc_badge(s.id, s.code, name=s.name, href=url_for('equipment_list', site_id=s.id)) }}</td>
           <td>{{ s.name }}{% if s.notes %}<div class="sub">{{ s.notes }}</div>{% endif %}</td>
           <td><span class="chip">{{ L.site_type.get(s.site_type, s.site_type) }}</span></td>
           <td>{{ s.owner_name or '—' }}</td>

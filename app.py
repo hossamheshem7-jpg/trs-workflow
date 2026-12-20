@@ -241,6 +241,14 @@ def create_app():
             return "—"
         return str(v).replace("T", " ")[:16]
 
+    @app.template_filter("loc_hue")
+    def f_loc_hue(site_id):
+        """Distinct, stable hue per site (golden-angle spread) for location color badges."""
+        try:
+            return int(round((int(site_id) * 137.508) % 360))
+        except (TypeError, ValueError):
+            return 205
+
     @app.context_processor
     def inject_globals():
         conn = db()

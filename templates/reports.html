@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import loc_badge with context %}
 {% block title %}التقارير{% endblock %}
 {% block page_title %}التقارير والتصدير{% endblock %}
 {% block page_sub %}ملخصات المعدات والمواقع والصيانات ومستحقات الفحص — مع تصدير Excel{% endblock %}
@@ -76,7 +77,7 @@
         {% for r in by_site %}
         <tr>
           <td>{{ r.yard_name }}</td>
-          <td><a class="serial-link" href="{{ url_for('equipment_list', site_id=r.id) }}">{{ r.code }}</a></td>
+          <td>{{ loc_badge(r.id, r.code, name=r.name, href=url_for('equipment_list', site_id=r.id)) }}</td>
           <td>{{ r.name }}</td>
           <td><span class="chip">{{ L.site_type.get(r.site_type, r.site_type) }}</span></td>
           <td>{{ r.owner_name or '—' }}</td>
@@ -152,7 +153,7 @@
         <tr>
           <td><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=r.id) }}">{{ r.serial_no }}</a></td>
           <td>{{ r.category_name or '—' }}</td>
-          <td>{% if r.site_code %}{{ r.yard_name }} / {{ r.site_code }}{% else %}<span class="muted">غير مسكّن</span>{% endif %}</td>
+          <td>{% if r.site_code %}{{ loc_badge(r.current_site_id, r.site_code, yard=r.yard_name) }}{% else %}{{ loc_badge(None) }}{% endif %}</td>
           <td class="nowrap">{{ r.inspection_date or '—' }}</td>
           <td class="nowrap {{ 'text-danger' if r.due_date < today else '' }}"><b>{{ r.due_date }}</b></td>
           <td>{{ r.status|status_badge }}</td>

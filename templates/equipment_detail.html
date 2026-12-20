@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf with context %}
+{% from "_macros.html" import csrf, loc_badge with context %}
 {% block title %}{{ eq.serial_no }}{% endblock %}
 {% block page_title %}تفاصيل المعدة{% endblock %}
 {% block page_sub %}{{ eq.category_name or 'معدة' }} · {{ eq.serial_no }}{% endblock %}
@@ -55,12 +55,12 @@
       </div>
       <div class="mb">
         {% if eq.site_code %}
-          <span class="badge badge-info">{{ eq.yard_name }} / {{ eq.site_code }}</span>
+          {{ loc_badge(eq.current_site_id, eq.site_code, yard=eq.yard_name, name=eq.site_name, href=url_for('equipment_list', site_id=eq.current_site_id)) }}
           {% if eq.site_type %}<span class="chip">{{ L.site_type.get(eq.site_type, eq.site_type) }}</span>{% endif %}
           {% if eq.owner_name %}<span class="chip">الأونر: {{ eq.owner_name }}</span>{% endif %}
           {% if eq.site_name and eq.site_name != eq.site_code %}<div class="sub" style="margin-top:4px">{{ eq.site_name }}</div>{% endif %}
         {% else %}
-          <span class="badge badge-muted">غير مسكّن — بدون موقع</span>
+          <span class="loc-none">غير مسكّن — بدون موقع</span>
         {% endif %}
       </div>
       <form method="post" action="{{ url_for('equipment_location', eq_id=eq.id) }}" class="form-grid">
@@ -282,8 +282,8 @@
         {% for mv in moves %}
         <tr>
           <td class="nowrap muted">{{ mv.moved_at|dt }}</td>
-          <td>{{ mv.from_yard ~ ' / ' ~ mv.from_code if mv.from_code else (mv.from_text or 'غير مسكّن') }}</td>
-          <td>{{ mv.to_yard ~ ' / ' ~ mv.to_code if mv.to_code else (mv.to_text or 'غير مسكّن') }}</td>
+          <td>{% if mv.from_site_id and mv.from_code %}{{ loc_badge(mv.from_site_id, mv.from_code, yard=mv.from_yard) }}{% elif mv.from_text %}<span class="loc loc-plain">{{ mv.from_text }}</span>{% else %}{{ loc_badge(None) }}{% endif %}</td>
+          <td>{% if mv.to_site_id and mv.to_code %}{{ loc_badge(mv.to_site_id, mv.to_code, yard=mv.to_yard) }}{% elif mv.to_text %}<span class="loc loc-plain">{{ mv.to_text }}</span>{% else %}{{ loc_badge(None) }}{% endif %}</td>
           <td>{{ mv.reason or '—' }}</td>
           <td><span class="chip">{{ L.source.get(mv.source, mv.source) }}</span></td>
           <td>{{ mv.user_name or '—' }}</td>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf with context %}
+{% from "_macros.html" import csrf, loc_badge with context %}
 {% block title %}{{ 'تعديل صيانة' if mode == 'edit' else 'صيانة جديدة' }}{% endblock %}
 {% block page_title %}{{ 'تعديل أمر الصيانة #' ~ record.id if mode == 'edit' else 'تسجيل أمر صيانة جديد' }}{% endblock %}
 {% block page_sub %}{% if eq %}المعدة: {{ eq.serial_no }} — {{ eq.category_name or '' }}{% else %}اختر المعدة ثم أدخل تفاصيل الصيانة{% endif %}{% endblock %}
@@ -50,7 +50,7 @@
         <div><dt>رقم المعدة</dt><dd><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=eq.id) }}">{{ eq.serial_no }}</a></dd></div>
         <div><dt>التصنيف</dt><dd>{{ eq.category_name or 'غير مصنف' }}</dd></div>
         <div><dt>الوصف</dt><dd>{{ eq.description or '—' }}</dd></div>
-        <div><dt>الموقع الحالي</dt><dd>{% if record.yard_name %}{{ record.yard_name }} / {{ record.site_code }}{% else %}غير مسكّن{% endif %}</dd></div>
+        <div><dt>الموقع الحالي</dt><dd>{% if record.site_code %}{{ loc_badge(record.current_site_id, record.site_code, yard=record.yard_name) }}{% else %}{{ loc_badge(None) }}{% endif %}</dd></div>
       </div>
     {% endif %}
   </section>

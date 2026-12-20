@@ -276,6 +276,7 @@ def _find_site_in_text(conn, user, text):
         scope_params,
     ).fetchall()
     norm_text = _ar_fold(text)
+    compact_text = norm_text.replace(" ", "")
     best = None
     best_len = 0
     for s in rows:
@@ -288,13 +289,278 @@ def _find_site_in_text(conn, user, text):
             if cand_s.isascii():
                 pat = r"(?<![a-z0-9])" + re.escape(cand_s.lower()) + r"(?![a-z0-9])"
                 matched = bool(re.search(pat, norm_text, re.IGNORECASE))
+                clen = len(cand_s)
             else:
-                matched = _ar_fold(cand_s) in norm_text
-            clen = len(_ar_fold(cand_s))
+                cfold = _ar_fold(cand_s)
+                ccompact = cfold.replace(" ", "")
+                matched = cfold in norm_text or (len(ccompact) >= 4 and ccompact in compact_text)
+                clen = len(ccompact)
             if matched and clen > best_len:
                 best = s
                 best_len = clen
     return best
+
+
+def _site_display(site):
+    txt = f"{site['yard_name']} / {site['code']}"
+    if site["name"] and site["name"] != site["code"]:
+        txt += f" — {site['name']}"
+    return txt
+
+
+# ----------------------------------------------------------------------------
+# "send any equipment" handling: assign to site / show current location / add new
+# ----------------------------------------------------------------------------
+_SERIAL_CAND_RE = re.compile(
+    r"(?<![A-Za-z0-9#/-])([A-Za-z]{2,}[A-Za-z0-9#-]{0,14}"
+    r"(?:\s+[0-9][A-Za-z0-9#-]{0,7})?"
+    r"(?:\s*/\s*[A-Za-z0-9#-]{1,8})?)(?![A-Za-z0-9#/-])"
+)
+_MAINT_WORDS = (
+    "صيان", "تغيير", "تغير", "تبديل", "تبدل", "اصلاح", "عطل", "اعطال",
+    "فلتر", "فلاتر", "زيت", "زيوت", "شحم", "تشحيم", "هيدروليك",
+    "خرطوم", "خراطيم", "مواسير", "ماتور", "موتور", "محرك", "ميكانيك",
+    "كهرب", "لحام", "خراط", "فريز", "مرش", "طرمب", "طلمب", "سليندر",
+    "اسطوان", "تسريب", "تهريب", "مكسور", "عمره", "فحص", "اختبار",
+    "مارش", "دينامو", "بطار", "ردياتير", "رادياتير", "كلتش", "فتيس",
+    "فرامل", "كاوتش", "اطار", "بلف", "بنوز", "بوجيه", "مولد", "كمبروسر",
+    "بايظ", "خربان", "عطلان", "مش شغال",
+)
+_ADD_WORDS = ("اضف", "اضافه", "اضاف", "جديد", "جديده", "سجل", "تسجيل", "add", "new")
+_SITE_ADD_WORDS = ("بريمه", "بريمات", "موقع", "مواقع", "rig", "site")
+
+
+def _has_maintenance_intent(text):
+    t = _ar_fold(text)
+    return any(w in t for w in _MAINT_WORDS)
+
+
+def _has_add_intent(text):
+    t = _ar_fold(text)
+    return any(w in t for w in _ADD_WORDS)
+
+
+def _is_site_add_phrase(text):
+    """Phrases like 'أضف بريمة MDC-12' are about adding a site/rig, not equipment."""
+    t = _ar_fold(text)
+    if "معد" in t or "equipment" in t:
+        return False
+    return _has_add_intent(text) and any(w in t for w in _SITE_ADD_WORDS)
+
+
+def _looks_like_question(text):
+    if "?" in text or "؟" in text:
+        return True
+    t = _ar_fold(text)
+    return bool(re.search(r"(?:^|\s)(?:فين|اين|هل)(?:\s|$)", t))
+
+
+def _extract_new_serials(conn, text):
+    """Latin+digit equipment-like codes in the text that are not site/yard codes."""
+    skip = set()
+    for r in conn.execute("SELECT code FROM sites UNION SELECT code FROM yards"):
+        if r[0]:
+            skip.add(D.normalize_serial(r[0]))
+    out, seen = [], set()
+    for m in _SERIAL_CAND_RE.finditer(text):
+        raw = re.sub(r"\s+", " ", m.group(1)).strip().upper()
+        key = D.normalize_serial(raw)
+        if len(key) < 3 or len(key) > 28 or key in skip or key in seen:
+            continue
+        if not any(ch.isdigit() for ch in key) or not any(ch.isalpha() for ch in key):
+            continue
+        seen.add(key)
+        out.append(raw)
+    return out
+
+
+def _sync_equipment_status(conn, eq_id):
+    """Keep equipment status in sync with open maintenance records (same rule as web app)."""
+    cur_eq = conn.execute("SELECT status, current_site_id FROM equipment WHERE id = ?", (eq_id,)).fetchone()
+    if not cur_eq:
+        return
+    open_count = conn.execute(
+        "SELECT COUNT(*) AS c FROM maintenance WHERE equipment_id = ? AND status IN ('open', 'in_progress')",
+        (eq_id,),
+    ).fetchone()["c"]
+    new_status = cur_eq["status"]
+    if open_count > 0 and cur_eq["current_site_id"]:
+        new_status = "under_maintenance"
+    elif cur_eq["status"] == "under_maintenance" and open_count == 0:
+        new_status = "located" if cur_eq["current_site_id"] else "unassigned"
+    if new_status != cur_eq["status"]:
+        conn.execute("UPDATE equipment SET status = ?, updated_at = ? WHERE id = ?", (new_status, D.now_str(), eq_id))
+
+
+def _assign_equipment(conn, user, eq, site, reason):
+    """Place/move equipment on a site and log the movement. Returns (changed, from_text)."""
+    old_site_id = eq["current_site_id"]
+    if old_site_id == site["id"]:
+        return False, None
+    now = D.now_str()
+    from_text = D.site_label(conn, old_site_id) if old_site_id else None
+    to_text = f"{site['yard_name']} / {site['code']}"
+    new_status = "needs_inspection" if eq["status"] == "needs_inspection" else "located"
+    conn.execute(
+        "UPDATE equipment SET current_site_id = ?, status = ?, needs_review = 0, review_note = NULL, updated_at = ? WHERE id = ?",
+        (site["id"], new_status, now, eq["id"]),
+    )
+    conn.execute(
+        "INSERT INTO movements(equipment_id, from_site_id, to_site_id, from_text, to_text, moved_at, reason, source, created_by) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (eq["id"], old_site_id, site["id"], from_text, to_text, now, reason, "bot", user["id"]),
+    )
+    _sync_equipment_status(conn, eq["id"])
+    return True, from_text
+
+
+def _handle_new_equipment(conn, token, chat_id, user, text, serials, site):
+    now = D.now_str()
+    notes = f"أضيفت عبر تليجرام بواسطة {user['full_name']}: {text}"[:500]
+    created, skipped = [], []
+    for serial in serials[:5]:
+        key = D.normalize_serial(serial)
+        ex = conn.execute("SELECT id, active, serial_no FROM equipment WHERE serial_key = ?", (key,)).fetchone()
+        if ex:
+            if not ex["active"]:
+                skipped.append(f"<code>{esc(ex['serial_no'])}</code> موجودة لكنها معطّلة (غير مفعّلة)")
+            continue
+        status = "located" if site else "unassigned"
+        cur = conn.execute(
+            "INSERT INTO equipment(serial_no, serial_key, category_id, status, current_site_id, needs_review, notes, active, created_at, updated_at) "
+            "VALUES(?,?,NULL,?,?,0,?,1,?,?)",
+            (serial, key, status, site["id"] if site else None, notes, now, now),
+        )
+        eid = cur.lastrowid
+        if site:
+            to_text = f"{site['yard_name']} / {site['code']}"
+            conn.execute(
+                "INSERT INTO movements(equipment_id, from_site_id, to_site_id, from_text, to_text, moved_at, reason, source, created_by) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (eid, None, site["id"], None, to_text, now, "إضافة معدة جديدة عبر تليجرام", "bot", user["id"]),
+            )
+        created.append((eid, serial))
+    conn.commit()
+    lines = []
+    if len(created) == 1:
+        eid, serial = created[0]
+        lines.append(f"✅ <b>تمت إضافة معدة جديدة #{eid}</b>")
+        lines.append(f"<b>المعدة:</b> <code>{esc(serial)}</code>")
+        if site:
+            lines.append(f"<b>الموقع الحالي:</b> {esc(_site_display(site))}")
+            lines.append("<b>الحالة:</b> 🟢 مسكّنة (located)")
+            lines.append("التصنيف: غير مصنف — يمكن تعيينه من الموقع.")
+        else:
+            lines.append("<b>الموقع الحالي:</b> غير مسكّن")
+            lines.append("<b>الحالة:</b> ⚪ غير مسكّنة (unassigned)")
+            lines.append(f"لتسكينها أرسل: <code>{esc(serial)} في [اسم الموقع]</code>")
+    elif created:
+        lines.append(f"✅ <b>تمت إضافة {len(created)} معدات جديدة:</b>")
+        for eid, serial in created:
+            lines.append(f"• <code>{esc(serial)}</code> (#{eid}) — " + (esc(_site_display(site)) if site else "غير مسكّنة"))
+        if not site:
+            lines.append("لتسكينها أرسل أرقام المعدات مع اسم الموقع.")
+    for s in skipped[:5]:
+        lines.append("⚠️ " + s)
+    if not lines:
+        lines.append("لم تتم إضافة أي معدة (موجودة بالفعل أو غير صالحة).")
+    send_message(token, chat_id, "\n".join(lines))
+
+
+def _handle_free_text(conn, token, chat_id, user, raw_text):
+    """Any plain message: maintenance report, site assignment, location lookup, or new equipment."""
+    text = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    if not text:
+        return
+    eqs = _find_equipment_in_text(conn, user, text)
+    site = _find_site_in_text(conn, user, text)
+
+    if eqs:
+        if _has_maintenance_intent(text):
+            _handle_report(conn, token, chat_id, user, text)
+            return
+
+        if site and not _looks_like_question(text):
+            lines, any_moved = [], False
+            for eq in eqs[:20]:
+                changed, _ = _assign_equipment(conn, user, eq, site, "تسكين/نقل عبر تليجرام")
+                if changed:
+                    any_moved = True
+                    lines.append(f"✅ تم تسكين <code>{esc(eq['serial_no'])}</code> في <b>{esc(_site_display(site))}</b>")
+                else:
+                    lines.append(f"📍 <code>{esc(eq['serial_no'])}</code> مسكّنة بالفعل في <b>{esc(_site_display(site))}</b>")
+            conn.commit()
+            if len(eqs) == 1:
+                fresh = conn.execute(_eq_select() + " WHERE e.id = ?", (eqs[0]["id"],)).fetchone()
+                head = lines[0]
+                body = [
+                    f"<b>المعدة:</b> <code>{esc(fresh['serial_no'])}</code>",
+                    f"<b>الموقع الحالي:</b> {esc(_where_clause(fresh))}"
+                    + (f" — {esc(fresh['site_name'])}" if fresh["site_name"] and fresh["site_name"] != fresh["site_code"] else ""),
+                    f"<b>الحالة:</b> {STATUS_EMOJI.get(fresh['status'], '')} {esc(D.STATUS_LABELS.get(fresh['status'], fresh['status']))}",
+                ]
+                send_message(token, chat_id, head + "\n" + "\n".join(body))
+            else:
+                header = f"<b>تم تحديث مواقع {len(eqs)} معدة:</b>" if any_moved else "<b>المعدات مسكّنة بالفعل:</b>"
+                send_message(token, chat_id, header + "\n" + "\n".join(lines))
+            return
+
+        # no (assignable) site: reply with current location / details
+        if len(eqs) == 1:
+            send_message(token, chat_id, _fmt_eq_details(conn, eqs[0]))
+        else:
+            lines = [f"<b>المعدات المذكورة ({len(eqs)}):</b>"] + [_fmt_eq_short(e) for e in eqs[:15]]
+            send_message(token, chat_id, "\n".join(lines))
+        return
+
+    serials = _extract_new_serials(conn, text)
+    if serials and not _looks_like_question(text) and not _has_maintenance_intent(text):
+        if _is_site_add_phrase(text):
+            if user["role"] == "admin":
+                send_message(
+                    token, chat_id,
+                    "لإضافة بريمة/موقع جديد استخدم:\n<code>/addrig اليارد الكود الاسم</code>\n"
+                    "مثال: <code>/addrig Ghareb MDC-12 بريمة MDC-12</code>\n"
+                    "ولإضافة معدة جديدة: <code>أضف معدة SKPU 99 في أبو سنان</code>",
+                )
+            else:
+                send_message(
+                    token, chat_id,
+                    "لإضافة بريمة/موقع في ياردك استخدم:\n<code>/addrig الكود الاسم</code>\n"
+                    "مثال: <code>/addrig MDC-12 بريمة MDC-12</code>",
+                )
+            return
+        if site or _has_add_intent(text):
+            if user["role"] != "admin" and not site:
+                site_hint = conn.execute(
+                    "SELECT code FROM sites WHERE yard_id = ? AND active = 1 ORDER BY id LIMIT 1",
+                    (user["yard_id"] or -1,),
+                ).fetchone()
+                ex_site = site_hint["code"] if site_hint else "[كود الموقع]"
+                send_message(
+                    token, chat_id,
+                    f"لتسجيل معدة جديدة حدد موقعاً من ياردك، مثال:\n<code>أضف معدة {esc(serials[0])} في {esc(ex_site)}</code>",
+                )
+                return
+            _handle_new_equipment(conn, token, chat_id, user, text, serials, site)
+            return
+
+    if serials:
+        send_message(
+            token, chat_id,
+            f"لم أجد المعدة <code>{esc(serials[0])}</code> في النظام.\n"
+            f"لو هي معدة جديدة أرسل: <code>أضف معدة {esc(serials[0])} في [اسم الموقع]</code>\n"
+            "أو استخدم <code>/eq رقم المعدة</code> للبحث.",
+        )
+        return
+    send_message(
+        token, chat_id,
+        "لم أجد رقم معدة معروفاً في رسالتك.\n"
+        "• للاستعلام/التسكين: اكتب رقم المعدة والموقع، مثال: <code>SKPU 40 في أبو سنان</code>\n"
+        "• لتقرير صيانة: اكتب رقم المعدة + وصف العمل، مثال: <code>SKPU 40 تم تغيير فلتر الزيت</code>\n"
+        "• لإضافة معدة جديدة: <code>أضف معدة SKPU 99 في أبو سنان</code>\n"
+        "• لقائمة المواقع: /rigs — للمساعدة: /help",
+    )
 
 
 def _extract_parts(text):
@@ -419,17 +685,7 @@ def _handle_report(conn, token, chat_id, user, raw_text):
         moved = True
 
     # keep equipment status in sync with open maintenance records (same rule as the web app)
-    cur_eq = conn.execute("SELECT status, current_site_id FROM equipment WHERE id = ?", (eq["id"],)).fetchone()
-    open_count = conn.execute(
-        "SELECT COUNT(*) AS c FROM maintenance WHERE equipment_id = ? AND status IN ('open', 'in_progress')", (eq["id"],)
-    ).fetchone()["c"]
-    new_status = cur_eq["status"]
-    if open_count > 0 and cur_eq["current_site_id"]:
-        new_status = "under_maintenance"
-    elif cur_eq["status"] == "under_maintenance" and open_count == 0:
-        new_status = "located" if cur_eq["current_site_id"] else "unassigned"
-    if new_status != cur_eq["status"]:
-        conn.execute("UPDATE equipment SET status = ?, updated_at = ? WHERE id = ?", (new_status, now, eq["id"]))
+    _sync_equipment_status(conn, eq["id"])
     conn.commit()
 
     if site:
@@ -471,9 +727,13 @@ def _help_text(linked=True):
         "/move رقم المعدة كود_الموقع — نقل معدة (مثال: <code>/move SKPU 01 PN#4</code>)\n"
         "/mt رقم المعدة | النوع | الوصف — تسجيل صيانة (النوع: corrective / preventive / major / inspection)\n"
         "/addrig [اليارد] الكود [الاسم] — إضافة بريمة/موقع (للأدمن: اكتب اليارد أولاً)\n"
-        "\n✍️ <b>أو اكتب تقرير صيانة بأسلوبك مباشرة</b> (برقم المعدة في أي مكان):\n"
-        "<code>SKPU 40 متواجدة بأبو سنان وتم تغيير فلتر الزيت وإضافة 18 لتر زيت هيدروليك</code>\n"
-        "يُسجَّل تلقائياً: المعدة، الموقع، النوع، القطع، والحالة (منتهية — أو مفتوحة لو كتبت «محتاج / مطلوب / لازم»)\n"
+        "\n📨 <b>أرسل أي رسالة فيها رقم معدة (بدون أوامر):</b>\n"
+        "• <code>SKPU 40</code> → يعرض موقعها الحالي وبياناتها\n"
+        "• <code>SKPU 40 متواجدة بأبو سنان</code> → يسكّنها/ينقلها للموقع ويسجّل حركة، ويرد بالموقع الحالي\n"
+        "• <code>أضف معدة SKPU 99 في أبو سنان</code> → يضيف معدة جديدة ويسكّنها (لو لم تحدد موقعاً تبقى غير مسكّنة)\n"
+        "• <code>SKPU 40 متواجدة بأبو سنان وتم تغيير فلتر الزيت وإضافة 18 لتر زيت هيدروليك</code> → تقرير صيانة تلقائي\n"
+        "  يُسجَّل تلقائياً: المعدة، الموقع، النوع، القطع، والحالة (منتهية — أو مفتوحة لو كتبت «محتاج / مطلوب / لازم»)\n"
+        "  وللصيغة المنظمة: /mt SKPU 40 | corrective | تغيير خرطوم\n"
     )
     if linked:
         return base + "\n/link كود — إعادة ربط الحساب"
@@ -492,7 +752,7 @@ def handle_update(token, update):
     if not msg:
         return
     chat_id = msg.get("chat", {}).get("id")
-    text = (msg.get("text") or "").strip()
+    text = (msg.get("text") or msg.get("caption") or "").strip()
     if not chat_id or not text:
         return
 
@@ -860,7 +1120,7 @@ def handle_update(token, update):
 
         else:
             if not cmd:
-                _handle_report(conn, token, chat_id, user, text)
+                _handle_free_text(conn, token, chat_id, user, text)
             else:
                 send_message(token, chat_id, _help_text(True))
 

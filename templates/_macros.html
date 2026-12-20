@@ -2,6 +2,22 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {%- endmacro %}
 
+{# Colored location badge — every site gets its own stable color via site_id|loc_hue. #}
+{% macro loc_badge(site_id, code=None, yard=None, name=None, text=None, href=None) -%}
+{%- if site_id and code -%}
+{%- set tip = (yard ~ ' / ' if yard else '') ~ code ~ (' — ' ~ name if name and name != code else '') -%}
+{%- if href -%}
+<a class="loc" href="{{ href }}" style="--loc-h: {{ site_id|loc_hue }}" title="{{ tip }}">{{ code }}{% if yard %}<span class="loc-yard">{{ yard }}</span>{% endif %}</a>
+{%- else -%}
+<span class="loc" style="--loc-h: {{ site_id|loc_hue }}" title="{{ tip }}">{{ code }}{% if yard %}<span class="loc-yard">{{ yard }}</span>{% endif %}</span>
+{%- endif -%}
+{%- elif text -%}
+<span class="loc loc-plain">{{ text }}</span>
+{%- else -%}
+<span class="loc-none">غير مسكّن</span>
+{%- endif -%}
+{%- endmacro %}
+
 {% macro pagination(pg) -%}
 {% if pg and pg.pages > 1 %}
 <nav class="pagination" aria-label="ترقيم الصفحات">

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import pagination, csrf with context %}
+{% from "_macros.html" import pagination, csrf, loc_badge with context %}
 {% block title %}الصيانات{% endblock %}
 {% block page_title %}أوامر الصيانة{% endblock %}
 {% block page_sub %}متابعة الصيانات الوقائية والطارئة وتحديث حالتها{% endblock %}
@@ -78,7 +78,7 @@
           <div class="sub">{{ r.category_name or '—' }}</div>
         </td>
         <td>
-          {% if r.site_code %}<span class="chip">{{ r.yard_name }} / {{ r.site_code }}</span>{% else %}<span class="muted">—</span>{% endif %}
+          {% if r.site_code %}{{ loc_badge(r.site_id, r.site_code, yard=r.yard_name) }}{% else %}<span class="muted">—</span>{% endif %}
         </td>
         <td>{{ r.mtype|mtype_badge }}</td>
         <td>
