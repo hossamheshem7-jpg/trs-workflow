@@ -9,6 +9,7 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
+_DIGITS_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 # Data directory can be redirected (e.g. a persistent disk on a hosting platform)
 # via the TRS_DATA_DIR environment variable; defaults to ./data next to the code.
 _env_data_dir = (os.environ.get("TRS_DATA_DIR") or "").strip()
@@ -255,6 +256,10 @@ CREATE TABLE IF NOT EXISTS import_batches (
 
 def get_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(DATA_DIR, 0o700)
+    except OSError:
+        pass
     conn = sqlite3.connect(str(DB_PATH), timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -267,9 +272,17 @@ def load_secret():
     if SECRET_PATH.exists():
         key = SECRET_PATH.read_text(encoding="utf-8").strip()
         if key:
+            try:
+                os.chmod(SECRET_PATH, 0o600)
+            except OSError:
+                pass
             return key
     key = secrets.token_hex(32)
     SECRET_PATH.write_text(key, encoding="utf-8")
+    try:
+        os.chmod(SECRET_PATH, 0o600)
+    except OSError:
+        pass
     return key
 
 
@@ -351,12 +364,22 @@ def init_db():
 
         # default admin
         if conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] == 0:
-            pwd = (os.environ.get("TRS_ADMIN_PASSWORD") or "").strip() or "admin123"
+            pwd = (os.environ.get("TRS_ADMIN_PASSWORD") or "").strip()
+            generated = False
+            if not pwd:
+                if (os.environ.get("TRS_BOT_MODE") or "poll").strip().lower() == "webhook":
+                    # Never seed a known default password on a public deployment
+                    pwd = secrets.token_urlsafe(12)
+                    generated = True
+                else:
+                    pwd = "admin123"
             conn.execute(
                 "INSERT INTO users(username, password_hash, full_name, role, active, link_code, created_at) "
                 "VALUES(?, ?, ?, 'admin', 1, ?, ?)",
                 ("admin", generate_password_hash(pwd), "مدير العمليات والصيانة", new_link_code(), now_str()),
             )
+            if generated:
+                print("[TRS] Generated initial admin password (save it now):", pwd, flush=True)
         conn.commit()
     finally:
         conn.close()
@@ -377,7 +400,7 @@ def get_user_by_id(conn, user_id):
 
 
 def normalize_serial(value):
-    return "".join(str(value).split()).upper()
+    return "".join(str(value).translate(_DIGITS_MAP).split()).upper()
 
 
 def site_label(conn, site_id):

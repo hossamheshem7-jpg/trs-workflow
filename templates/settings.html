@@ -47,8 +47,9 @@
     <div class="form-grid">
       <div class="field">
         <label for="tg-token">Bot Token (من BotFather)</label>
-        <input id="tg-token" type="text" name="token" dir="ltr" autocomplete="off" value="{{ token }}" placeholder="123456789:AAE...">
-        <span class="help">لا تشارك التوكن مع أي شخص — من يملكه يتحكم بالبوت.</span>
+        <input id="tg-token" type="password" name="token" dir="ltr" autocomplete="new-password" value="" placeholder="{{ '••••••••' + token_tail + ' — اتركه فارغاً للإبقاء على المحفوظ' if token else '123456789:AAE...' }}">
+        <span class="help">لا تشارك التوكن مع أي شخص — من يملكه يتحكم بالبوت.{% if token %} التوكن الحالي محفوظ ومخفي (آخر {{ token_tail }} أحرف)؛ اكتب توكناً جديداً فقط لتغييره.{% endif %}</span>
+        {% if token %}<label class="check-label"><input type="checkbox" name="clear_token" value="1"> حذف التوكن المحفوظ وتعطيل الربط</label>{% endif %}
       </div>
       <div class="field">
         <label for="tg-org">اسم المؤسسة / النظام (يظهر في الشاشات)</label>
@@ -70,7 +71,7 @@
     <li>انسخ التوكن (Bot Token) وضعه في الحقل أعلاه، فعّل «تشغيل بوت تليجرام»، ثم احفظ.</li>
     <li>{% if bot_mode == 'webhook' %}اضغط «حفظ وربط البوت بالموقع» — يسجّل الموقع الويب هوك لدى تليجرام تلقائياً وتظهر الحالة «متصل ويعمل» واسم البوت.{% else %}انتظر 10–20 ثانية وحدّث الصفحة — يجب أن تظهر حالة «متصل ويعمل» واسم البوت.{% endif %}</li>
     <li>لكل مستخدم: صفحة <a href="{{ url_for('profile') }}">الملف الشخصي</a> → انسخ كود الربط → أرسله للبوت بالشكل <code>/link 123456</code>.</li>
-    <li>أوامر البوت: <code>/eq</code> · <code>/site</code> · <code>/rigs</code> · <code>/maint</code> · <code>/due</code> · <code>/status</code> · <code>/move</code> · <code>/mt</code> · <code>/help</code>.</li>
+    <li>أوامر البوت: <code>/start</code> · <code>/eq</code> · <code>/site</code> · <code>/rigs</code> · <code>/maint</code> · <code>/my</code> · <code>/due</code> · <code>/report</code> · <code>/mt</code> · <code>/move</code> · <code>/status</code> · <code>/addrig</code> · <code>/help</code>.</li>
   </ol>
 </section>
 

@@ -40,6 +40,9 @@
       {% if link_code %}
       <div style="text-align:center"><span class="code-big">{{ link_code }}</span></div>
       <div class="note-box ltr" style="text-align:center">/link {{ link_code }}</div>
+      {% if bot_username %}
+      <div style="text-align:center;margin-top:10px"><a class="btn btn-primary" href="https://t.me/{{ bot_username }}?start={{ link_code }}" target="_blank" rel="noopener">🤖 فتح البوت وربط الحساب تلقائياً</a></div>
+      {% endif %}
       {% else %}
       <div class="alert alert-warning"><span>لم يتم توليد كود بعد — اضغط «توليد كود ربط جديد».</span></div>
       {% endif %}

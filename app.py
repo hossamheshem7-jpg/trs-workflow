@@ -7,6 +7,8 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
+import time
 import traceback
 import uuid
 from datetime import date, datetime, timedelta
@@ -155,6 +157,12 @@ def create_app():
     except Exception:
         traceback.print_exc()
 
+    # in-memory login throttling (single-process hosts: PythonAnywhere, Render, local)
+    login_fails = {}
+    login_lock = threading.Lock()
+    LOGIN_MAX_FAILS = 5
+    LOGIN_WINDOW = 600
+
     # ---------------- db ----------------
     def db():
         if "db" not in g:
@@ -283,8 +291,28 @@ def create_app():
         if request.method == "POST":
             username = (request.form.get("username") or "").strip()
             password = request.form.get("password") or ""
+            client_ip = (request.remote_addr or "").strip()
+            rl_key = f"{client_ip}|{username.lower()}"
+            now_ts = time.time()
+            with login_lock:
+                recent = [t for t in login_fails.get(rl_key, []) if now_ts - t < LOGIN_WINDOW]
+                locked = len(recent) >= LOGIN_MAX_FAILS
+                if locked:
+                    login_fails[rl_key] = recent
+                else:
+                    if len(login_fails) > 5000:
+                        login_fails.clear()
+                    if recent:
+                        login_fails[rl_key] = recent
+                    else:
+                        login_fails.pop(rl_key, None)
+            if locked:
+                flash("محاولات دخول كثيرة غير صحيحة. حاول مرة أخرى بعد بضع دقائق.", "error")
+                return render_template("login.html"), 429
             row = db().execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
             if row and row["active"] and check_password_hash(row["password_hash"], password):
+                with login_lock:
+                    login_fails.pop(rl_key, None)
                 session.clear()
                 session["user_id"] = row["id"]
                 session["csrf_token"] = secrets.token_urlsafe(32)
@@ -297,6 +325,10 @@ def create_app():
                 if nxt.startswith("/") and not nxt.startswith("//"):
                     return redirect(nxt)
                 return redirect(url_for("dashboard"))
+            with login_lock:
+                recent = [t for t in login_fails.get(rl_key, []) if now_ts - t < LOGIN_WINDOW]
+                recent.append(now_ts)
+                login_fails[rl_key] = recent[-LOGIN_MAX_FAILS * 2:]
             flash("اسم المستخدم أو كلمة المرور غير صحيحة.", "error")
         return render_template("login.html")
 
@@ -1550,7 +1582,8 @@ def create_app():
             except ValueError:
                 bot_online = False
         return render_template(
-            "settings.html", owners=owners, yards=yards, categories=categories, token=token,
+            "settings.html", owners=owners, yards=yards, categories=categories, token=bool(token),
+            token_tail=token[-4:] if len(token) >= 12 else "",
             enabled=enabled, heartbeat=heartbeat, bot_online=bot_online,
             bot_username=D.get_setting(conn, "bot_username", ""),
             bot_mode=bot_mode, webhook_ok=webhook_ok, webhook_url=webhook_url,
@@ -1561,8 +1594,15 @@ def create_app():
     @admin_required
     def settings_telegram():
         conn = db()
-        old_token = D.get_setting(conn, "telegram_bot_token", "")
-        token = (request.form.get("token") or "").strip()
+        old_token = (D.get_setting(conn, "telegram_bot_token", "") or "").strip()
+        submitted = (request.form.get("token") or "").strip()
+        clear_token = bool(request.form.get("clear_token"))
+        if clear_token:
+            token = ""
+        elif submitted:
+            token = submitted
+        else:
+            token = old_token  # empty field keeps the saved token
         want_enabled = bool(request.form.get("enabled"))
         D.set_setting(conn, "telegram_bot_token", token)
         D.set_setting(conn, "telegram_enabled", "1" if want_enabled else "0")
@@ -1570,6 +1610,11 @@ def create_app():
         if org:
             D.set_setting(conn, "org_name", org)
         token_changed = token != old_token
+        if token_changed and old_token and D.get_setting(conn, "telegram_webhook_ok", "0") == "1":
+            try:
+                BOT.tg_call(old_token, "deleteWebhook", timeout=10)
+            except Exception:
+                pass
         if token_changed:
             D.set_setting(conn, "bot_heartbeat", "")
             D.set_setting(conn, "bot_username", "")
@@ -1735,7 +1780,7 @@ def create_app():
         if not user["telegram_chat_id"]:
             code = D.ensure_link_code(conn, user["id"])
             conn.commit()
-        return render_template("profile.html", user=user, link_code=code)
+        return render_template("profile.html", user=user, link_code=code, bot_username=D.get_setting(conn, "bot_username", ""))
 
     @app.route("/profile/password", methods=["POST"])
     @login_required
@@ -1829,4 +1874,4 @@ def create_app():
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=8000, debug=True)
+    app.run(host="127.0.0.1", port=8000, debug=False)

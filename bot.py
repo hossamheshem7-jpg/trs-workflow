@@ -5,6 +5,7 @@ Run standalone:  python bot.py
 Or it starts automatically inside run.py when a token is saved and enabled.
 """
 import html
+import logging
 import os
 import re
 import secrets
@@ -18,6 +19,39 @@ import requests
 import db as D
 
 API_URL = "https://api.telegram.org/bot{token}/{method}"
+_LOG = logging.getLogger("trs.bot")
+
+# Command menu shown in Telegram's / button (names must be a-z0-9_)
+BOT_COMMANDS = [
+    ("start", "بدء الاستخدام وفتح القائمة"),
+    ("help", "المساعدة وأمثلة جاهزة"),
+    ("eq", "الاستعلام عن معدة برقمها"),
+    ("site", "معدات موقع أو بريمة معينة"),
+    ("rigs", "قائمة المواقع والبريمات"),
+    ("maint", "الصيانات المفتوحة"),
+    ("my", "آخر تقاريري"),
+    ("due", "المستحق للفحص خلال 30 يوماً"),
+    ("report", "تسجيل صيانة برسالة حرة"),
+    ("mt", "تسجيل صيانة منظمة"),
+    ("move", "نقل معدة إلى موقع"),
+    ("status", "تحديث حالة معدة"),
+    ("addrig", "إضافة موقع أو بريمة"),
+    ("link", "ربط الحساب بكود الربط"),
+]
+
+MAIN_KB = {
+    "keyboard": [
+        [{"text": "🔧 تقرير صيانة"}, {"text": "📍 أين المعدة؟"}],
+        [{"text": "➕ إضافة معدة جديدة"}, {"text": "🧾 تقاريري الأخيرة"}],
+        [{"text": "🏗️ المواقع والبريمات"}, {"text": "❓ المساعدة"}],
+    ],
+    "resize_keyboard": True,
+    "is_persistent": True,
+}
+
+# Same golden-angle hue as the web UI's loc_hue filter, bucketed into 8 colors
+SITE_EMOJI = ["🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "🟤", "⚪"]
+_DIGITS_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 STATUS_ALIASES = {
     "located": "located", "مسكن": "located", "مسكّن": "located",
@@ -46,24 +80,96 @@ MSTATUS_EMOJI = {"open": "🔴", "in_progress": "🟠", "done": "🟢", "cancell
 def tg_call(token, method, timeout=30, **params):
     url = API_URL.format(token=token, method=method)
     resp = requests.post(url, json=params, timeout=timeout)
-    return resp.json()
+    try:
+        return resp.json()
+    except ValueError:
+        return {"ok": False, "description": f"HTTP {resp.status_code}"}
 
 
-def send_message(token, chat_id, text):
-    for chunk in _chunks(text, 3900):
+def _post_message(token, payload):
+    """POST sendMessage. Returns (ok, description)."""
+    url = API_URL.format(token=token, method="sendMessage")
+    try:
+        resp = requests.post(url, json=payload, timeout=10)
         try:
-            requests.post(
-                API_URL.format(token=token, method="sendMessage"),
-                json={"chat_id": chat_id, "text": chunk, "parse_mode": "HTML",
-                      "disable_web_page_preview": True},
-                timeout=12,
-            )
-        except Exception:
-            pass
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if data.get("ok"):
+            return True, ""
+        desc = str(data.get("description") or f"HTTP {resp.status_code}")
+        if resp.status_code == 429:
+            retry = (data.get("parameters") or {}).get("retry_after") or 1
+            try:
+                time.sleep(min(float(retry), 3))
+            except (TypeError, ValueError):
+                time.sleep(1)
+            resp = requests.post(url, json=payload, timeout=10)
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {}
+            if data.get("ok"):
+                return True, ""
+            desc = str(data.get("description") or f"HTTP {resp.status_code}")
+        return False, desc
+    except Exception as exc:
+        return False, str(exc).replace(token, "***")
+
+
+def send_message(token, chat_id, text, reply_markup=None):
+    """Send HTML text (tag-safe chunking, one 429 retry, plain-text fallback on HTML errors)."""
+    for i, chunk in enumerate(_chunks(text, 3900)):
+        payload = {
+            "chat_id": chat_id,
+            "text": chunk,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        if reply_markup and i == 0:
+            payload["reply_markup"] = reply_markup
+        ok, desc = _post_message(token, payload)
+        if ok:
+            continue
+        low = desc.lower()
+        if "parse" in low or "entit" in low:
+            plain = dict(payload)
+            plain.pop("parse_mode", None)
+            plain["text"] = re.sub(r"<[^>]+>", "", chunk)
+            ok, desc = _post_message(token, plain)
+            if ok:
+                continue
+        _LOG.warning("Telegram sendMessage failed (chat=%s): %s", chat_id, desc)
 
 
 def _chunks(text, size):
-    return [text[i:i + size] for i in range(0, len(text), size)] or [""]
+    """Split long messages at line/space boundaries so HTML tags stay intact."""
+    text = str(text or "")
+    out = []
+    while len(text) > size:
+        cut = text.rfind("\n", 0, size + 1)
+        if cut < size // 2:
+            cut = text.rfind(" ", 0, size + 1)
+        if cut < size // 2:
+            cut = size
+        out.append(text[:cut].rstrip())
+        text = text[cut:].lstrip("\n")
+    out.append(text)
+    return out or [""]
+
+
+def sync_commands(token):
+    """Publish the Arabic command menu shown in Telegram's / list."""
+    commands = [{"command": c, "description": d} for c, d in BOT_COMMANDS]
+    try:
+        res = tg_call(token, "setMyCommands", timeout=15, commands=commands)
+        if not res.get("ok"):
+            _LOG.warning("setMyCommands failed: %s", res.get("description"))
+            return False
+        return True
+    except Exception as exc:
+        _LOG.warning("setMyCommands error: %s", str(exc).replace(token, "***"))
+        return False
 
 
 # ----------------------------------------------------------------------------
@@ -134,6 +240,11 @@ def sync_webhook(request_base="", rotate_secret=False):
             D.set_setting(conn, "telegram_webhook_url", "")
             conn.commit()
             return (False, "وضع Webhook يحتاج رابط موقع عام https:// — افتح الموقع من رابطه العام ثم أعد الحفظ، أو اضبط TRS_PUBLIC_URL.")
+        if rotate_secret:
+            try:
+                tg_call(token, "deleteWebhook", timeout=15)
+            except Exception:
+                pass
         secret = ensure_webhook_secret(conn, rotate=rotate_secret)
         url = f"{base}/telegram/webhook/{secret}"
         try:
@@ -146,7 +257,7 @@ def sync_webhook(request_base="", rotate_secret=False):
             D.set_setting(conn, "telegram_webhook_ok", "0")
             D.set_setting(conn, "telegram_webhook_url", "")
             conn.commit()
-            return (False, f"تعذر الاتصال بتليجرام: {exc}")
+            return (False, f"تعذر الاتصال بتليجرام: {str(exc).replace(token, '***')}")
         if me.get("ok"):
             D.set_setting(conn, "bot_username", me["result"].get("username", ""))
         if res.get("ok"):
@@ -156,6 +267,7 @@ def sync_webhook(request_base="", rotate_secret=False):
             D.set_setting(conn, "bot_heartbeat", D.now_str())
             D.set_setting(conn, "telegram_update_offset", "")
             conn.commit()
+            sync_commands(token)
             return (True, "تم حفظ الإعدادات وربط البوت بالموقع عبر Webhook — أرسل رسالة للبوت للتجربة.")
         D.set_setting(conn, "telegram_webhook_ok", "0")
         D.set_setting(conn, "telegram_webhook_url", "")
@@ -166,40 +278,52 @@ def sync_webhook(request_base="", rotate_secret=False):
 
 
 def process_webhook_update(update):
-    """Handle one Telegram update delivered by webhook (deduplicated by update_id)."""
+    """Handle one Telegram update delivered by webhook.
+
+    The update_id is claimed atomically *before* processing so concurrent or
+    retried deliveries can never execute the same update twice.
+    """
     if not isinstance(update, dict):
         return True
-    uid = update.get("update_id")
-    if uid is None:
+    raw_uid = update.get("update_id")
+    if isinstance(raw_uid, bool):
         return True
+    try:
+        uid = int(raw_uid)
+    except (TypeError, ValueError):
+        return True
+    token = ""
     conn = D.get_db()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         token = (D.get_setting(conn, "telegram_bot_token", "") or "").strip()
         enabled = D.get_setting(conn, "telegram_enabled", "0") == "1"
         if not token or not enabled:
+            conn.rollback()
             return True
         last = (D.get_setting(conn, "telegram_last_update_id", "") or "").strip()
-        if last:
-            try:
-                if int(uid) <= int(last):
-                    return True  # duplicate delivery (Telegram retry) — already handled
-            except (TypeError, ValueError):
-                pass
+        try:
+            last_i = int(last) if last else 0
+        except ValueError:
+            last_i = 0
+        if last_i and uid <= last_i:
+            conn.rollback()
+            return True  # duplicate delivery (Telegram retry) — already handled
+        D.set_setting(conn, "telegram_last_update_id", str(uid))
         D.set_setting(conn, "bot_heartbeat", D.now_str())
         conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
     try:
         handle_update(token, update)
     except Exception:
         traceback.print_exc()
-    finally:
-        conn = D.get_db()
-        try:
-            D.set_setting(conn, "telegram_last_update_id", str(uid))
-            conn.commit()
-        finally:
-            conn.close()
     return True
 
 
@@ -243,6 +367,20 @@ def esc(v):
     return html.escape(str(v if v is not None else ""))
 
 
+def _norm_digits(text):
+    return str(text or "").translate(_DIGITS_MAP)
+
+
+def _site_emoji(site_id):
+    if not site_id:
+        return "⚪"
+    try:
+        hue = int(round((int(site_id) * 137.508) % 360))
+    except (TypeError, ValueError):
+        return "⚪"
+    return SITE_EMOJI[(hue % 360) // 45]
+
+
 def _scope(user, alias="s"):
     if user["role"] != "admin":
         return f" AND {alias}.yard_id = ?", [user["yard_id"] or -1]
@@ -269,8 +407,8 @@ def _eq_select():
 
 def _where_clause(e):
     if e["site_code"]:
-        return f"{e['yard_name']} / {e['site_code']}"
-    return "غير مسكّن"
+        return f"{_site_emoji(e['current_site_id'])} {e['yard_name']} / {e['site_code']}"
+    return "⚪ غير مسكّن"
 
 
 def _fmt_eq_short(e):
@@ -366,14 +504,14 @@ _REPORT_FILLER_RE = re.compile(
     r"|عمل\s+صيان[ةه](?:\s+(?:ليها|لها))?|صيان[ةه]\s+(?:لها|ليها))\s*[:\-،,]?\s*"
 )
 _PENDING_WORDS = (
-    "محتاج", "عايز", "عاوز", "مطلوب", "لازم", "سيتم", "هيعمل", "هيتعمل",
-    "لسه", "لم يتم", "هيتم", "يحتاج",
+    "محتاج", "محتاجه", "عايز", "عاوز", "مطلوب", "لازم", "سيتم", "هيعمل", "هيتعمل",
+    "لسه", "لم يتم", "هيتم", "يحتاج", "بانتظار", "مستني", "ناقص",
 )
 _PREVENTIVE_WORDS = ("فلتر", "فلاتر", "زيت", "زيوت", "شحم", "تشحيم", "تبديل", "تغيير", "تغير", "دوريه", "خدمه")
 
 
 def _ar_fold(text):
-    t = _DIACRITICS_RE.sub("", str(text or ""))
+    t = _DIACRITICS_RE.sub("", _norm_digits(text))
     t = t.translate(_AR_FOLD)
     return re.sub(r"\s+", " ", t).strip().lower()
 
@@ -396,6 +534,7 @@ def _find_equipment_in_text(conn, user, text):
     """Return equipment rows whose serial number appears in the free text (best match first)."""
     scope_sql, scope_params = _scope(user, "s")
     rows = conn.execute(_eq_select() + " WHERE e.active = 1" + scope_sql, scope_params).fetchall()
+    text = _norm_digits(text)
     found = []
     for r in rows:
         if not r["serial_no"]:
@@ -414,7 +553,7 @@ def _find_site_in_text(conn, user, text):
         "SELECT s.*, y.name AS yard_name FROM sites s JOIN yards y ON y.id = s.yard_id WHERE s.active = 1" + scope_sql,
         scope_params,
     ).fetchall()
-    norm_text = _ar_fold(text)
+    norm_text = _ar_fold(_norm_digits(text))
     compact_text = norm_text.replace(" ", "")
     best = None
     best_len = 0
@@ -441,7 +580,7 @@ def _find_site_in_text(conn, user, text):
 
 
 def _site_display(site):
-    txt = f"{site['yard_name']} / {site['code']}"
+    txt = f"{_site_emoji(site['id'])} {site['yard_name']} / {site['code']}"
     if site["name"] and site["name"] != site["code"]:
         txt += f" — {site['name']}"
     return txt
@@ -491,11 +630,18 @@ def _looks_like_question(text):
     if "?" in text or "؟" in text:
         return True
     t = _ar_fold(text)
-    return bool(re.search(r"(?:^|\s)(?:فين|اين|هل)(?:\s|$)", t))
+    return bool(re.search(r"(?:^|\s)(?:فين|وين|اين|هل|مكانها|مكانه)(?:\s|$)", t))
+
+
+def _has_move_phrase(text):
+    """True when text explicitly mentions a destination (في/إلى/على/نقل...)."""
+    t = _ar_fold(text)
+    return bool(re.search(r"(?:^|\s)(?:في|فى|الي|علي|نقل|انقل|سكن|تسكين)(?:\s|$)", t))
 
 
 def _extract_new_serials(conn, text):
     """Latin+digit equipment-like codes in the text that are not site/yard codes."""
+    text = _norm_digits(text)
     skip = set()
     for r in conn.execute("SELECT code FROM sites UNION SELECT code FROM yards"):
         if r[0]:
@@ -608,7 +754,7 @@ def _handle_new_equipment(conn, token, chat_id, user, text, serials, site):
 
 def _handle_free_text(conn, token, chat_id, user, raw_text):
     """Any plain message: maintenance report, site assignment, location lookup, or new equipment."""
-    text = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    text = _norm_digits(re.sub(r"\s+", " ", str(raw_text or "")).strip())
     if not text:
         return
     eqs = _find_equipment_in_text(conn, user, text)
@@ -642,6 +788,21 @@ def _handle_free_text(conn, token, chat_id, user, raw_text):
             else:
                 header = f"<b>تم تحديث مواقع {len(eqs)} معدة:</b>" if any_moved else "<b>المعدات مسكّنة بالفعل:</b>"
                 send_message(token, chat_id, header + "\n" + "\n".join(lines))
+            return
+
+        # Explicit destination (في/إلى/نقل...) but the site name is unknown
+        if (
+            not _looks_like_question(text)
+            and not _has_maintenance_intent(text)
+            and _has_move_phrase(text)
+        ):
+            send_message(
+                token, chat_id,
+                f"⚠️ وجدت المعدة <code>{esc(eqs[0]['serial_no'])}</code> لكن لم أجد موقعاً بهذا الاسم ضمن صلاحيتك، فلم أغيّر موقعها.\n"
+                f"<b>الموقع الحالي:</b> {esc(_where_clause(eqs[0]))}\n"
+                "تحقق من اسم الموقع أو اعرض المواقع: /rigs\n"
+                "مثال: <code>SKPU 40 في أبو سنان</code>",
+            )
             return
 
         # no (assignable) site: reply with current location / details
@@ -694,9 +855,9 @@ def _handle_free_text(conn, token, chat_id, user, raw_text):
         return
     send_message(
         token, chat_id,
-        "لم أجد رقم معدة معروفاً في رسالتك.\n"
-        "• للاستعلام/التسكين: اكتب رقم المعدة والموقع، مثال: <code>SKPU 40 في أبو سنان</code>\n"
-        "• لتقرير صيانة: اكتب رقم المعدة + وصف العمل، مثال: <code>SKPU 40 تم تغيير فلتر الزيت</code>\n"
+        "⚠️ لم أجد رقم معدة معروفاً في رسالتك. اكتب الرقم كما هو مكتوب على المعدة، مثال:\n"
+        "<code>SKPU 40 تم تغيير فلتر الزيت</code>\n"
+        "• للتسكين/النقل: <code>SKPU 40 في أبو سنان</code>\n"
         "• لإضافة معدة جديدة: <code>أضف معدة SKPU 99 في أبو سنان</code>\n"
         "• لقائمة المواقع: /rigs — للمساعدة: /help",
     )
@@ -747,7 +908,7 @@ def _detect_mtype(text):
 
 def _handle_report(conn, token, chat_id, user, raw_text):
     """Parse a free-text maintenance report and save it to the website DB."""
-    text = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    text = _norm_digits(re.sub(r"\s+", " ", str(raw_text or "")).strip())
     hint = (
         "اكتب رقم المعدة مع وصف العمل، مثال:\n"
         "<code>SKPU 40 متواجدة بأبو سنان وتم تغيير فلتر الزيت وإضافة 18 لتر زيت هيدروليك</code>"
@@ -794,6 +955,17 @@ def _handle_report(conn, token, chat_id, user, raw_text):
     parts = _extract_parts(work)
     status = "open" if pending else "done"
     today = date.today().isoformat()
+    dup = conn.execute(
+        "SELECT id FROM maintenance WHERE equipment_id = ? AND reported_at = ? AND title = ? AND created_by = ? ORDER BY id DESC LIMIT 1",
+        (eq["id"], today, title, user["id"]),
+    ).fetchone()
+    if dup:
+        send_message(
+            token, chat_id,
+            f"⚠️ يبدو أن هذا التقرير مسجّل مسبقاً برقم #{dup['id']} لنفس المعدة والعمل اليوم، فلم أضفه مرة أخرى.\n"
+            f"للتأكد من المعدة أرسل: <code>/eq {esc(eq['serial_no'])}</code>",
+        )
+        return True
     now = D.now_str()
     new_site_id = site["id"] if site else eq["current_site_id"]
     cur = conn.execute(
@@ -827,58 +999,69 @@ def _handle_report(conn, token, chat_id, user, raw_text):
     _sync_equipment_status(conn, eq["id"])
     conn.commit()
 
-    if site:
-        where = f"{site['yard_name']} / {site['code']}"
-        if site["name"] and site["name"] != site["code"]:
-            where += f" — {site['name']}"
-    else:
-        where = _where_clause(eq)
+    where = _site_display(site) if site else _where_clause(eq)
     lines = [
         f"✅ <b>تم تسجيل تقرير الصيانة #{mid}</b>",
-        f"<b>المعدة:</b> <code>{esc(eq['serial_no'])}</code> — {esc(eq['category_name'] or '')}",
-        f"<b>النوع:</b> {esc(D.MTYPE_LABELS.get(mtype, mtype))}",
-        f"<b>الأعمال:</b> {esc(title)}",
+        f"🔧 <b>المعدة:</b> <code>{esc(eq['serial_no'])}</code>"
+        + (f" — {esc(eq['category_name'])}" if eq["category_name"] else ""),
+        f"🏗️ <b>الموقع:</b> {esc(where)}",
+        f"🛠️ <b>النوع:</b> {esc(D.MTYPE_LABELS.get(mtype, mtype))}",
+        f"📝 <b>الأعمال:</b> {esc(title)}",
     ]
     if parts:
-        lines.append(f"<b>القطع:</b> {esc(parts)}")
-    lines.append(f"<b>الموقع:</b> {esc(where)}")
+        lines.append(f"🧩 <b>القطع:</b> {esc(parts)}")
     if pending:
-        lines.append("<b>الحالة:</b> 🔴 مفتوحة (تحت الصيانة — لم تُنتهَ بعد)")
+        lines.append("🔴 <b>الحالة:</b> مفتوحة (تحت الصيانة — لم تُنتهَ بعد)")
     else:
-        lines.append(f"<b>الحالة:</b> 🟢 منتهية (done) — {today}")
+        lines.append(f"🟢 <b>الحالة:</b> منتهية — {today}")
     if moved:
-        lines.append(f"🚚 <b>تم تحديث موقع المعدة</b> إلى: {esc(to_text)}")
+        lines.append(f"🚚 <b>تم تحديث موقع المعدة</b> إلى: {esc(where)}")
     lines.append(f"لعرض التفاصيل: /eq {esc(eq['serial_no'])}")
     send_message(token, chat_id, "\n".join(lines))
     return True
 
 
+def _start_text(user):
+    if not user:
+        return _help_text(False)
+    return (
+        f"👋 مرحباً <b>{esc(user['full_name'])}</b> — حسابك مرتبط بنجاح ✅\n"
+        "أسرع طريقة: أرسل رسالة واحدة بنص حر:\n"
+        "• صيانة: <code>SKPU 40 تم تغيير فلتر الزيت في أبو سنان</code>\n"
+        "• موقع معدة: <code>SKPU 40</code>\n"
+        "• معدة جديدة: <code>أضف معدة SKPU 99 في أبو سنان</code>\n"
+        "استخدم أزرار الأسفل للمهام السريعة، أو /help لكل الأوامر."
+    )
+
+
 def _help_text(linked=True):
     base = (
-        "<b>أوامر البوت:</b>\n"
-        "/eq رقم المعدة — استعلام عن معدة (مثال: <code>/eq SKPU 01</code>)\n"
-        "/site كود الموقع — حصر معدات موقع/بريمة (مثال: <code>/site MDC-9</code>)\n"
+        "<b>المهام الأساسية — أرسلها كنص حر بدون أوامر:</b>\n"
+        "• <code>SKPU 40</code> ← موقع المعدة الحالي وبياناتها\n"
+        "• <code>SKPU 40 في أبو سنان</code> ← تسكين/نقل المعدة للموقع\n"
+        "• <code>SKPU 40 تم تغيير فلتر الزيت</code> ← تقرير صيانة تلقائي\n"
+        "• <code>أضف معدة SKPU 99 في أبو سنان</code> ← إضافة معدة جديدة\n"
+        "\n<b>الأوامر:</b>\n"
+        "/eq الرقم — استعلام عن معدة (مثال: <code>/eq SKPU 01</code>)\n"
+        "/site الكود — حصر معدات موقع/بريمة (مثال: <code>/site MDC-9</code>)\n"
         "/rigs — قائمة المواقع/البريمات وأعداد المعدات\n"
         "/maint — الصيانات المفتوحة\n"
+        "/my — آخر تقاريري\n"
         "/due — المعدات المستحقة للفحص خلال 30 يوم\n"
-        "/status رقم المعدة الحالة — تحديث حالة\n"
+        "/move الرقم كود_الموقع — نقل معدة (مثال: <code>/move SKPU 01 PN#4</code>)\n"
+        "/status الرقم الحالة — تحديث حالة\n"
         "  الحالات: located / under_maintenance / idle / in_transit / out_of_service / needs_inspection\n"
-        "/move رقم المعدة كود_الموقع — نقل معدة (مثال: <code>/move SKPU 01 PN#4</code>)\n"
-        "/mt رقم المعدة | النوع | الوصف — تسجيل صيانة (النوع: corrective / preventive / major / inspection)\n"
+        "/mt الرقم | النوع | الوصف — تسجيل صيانة (corrective / preventive / major / inspection)\n"
+        "/report — تسجيل صيانة بنص حر\n"
         "/addrig [اليارد] الكود [الاسم] — إضافة بريمة/موقع (للأدمن: اكتب اليارد أولاً)\n"
-        "\n📨 <b>أرسل أي رسالة فيها رقم معدة (بدون أوامر):</b>\n"
-        "• <code>SKPU 40</code> → يعرض موقعها الحالي وبياناتها\n"
-        "• <code>SKPU 40 متواجدة بأبو سنان</code> → يسكّنها/ينقلها للموقع ويسجّل حركة، ويرد بالموقع الحالي\n"
-        "• <code>أضف معدة SKPU 99 في أبو سنان</code> → يضيف معدة جديدة ويسكّنها (لو لم تحدد موقعاً تبقى غير مسكّنة)\n"
-        "• <code>SKPU 40 متواجدة بأبو سنان وتم تغيير فلتر الزيت وإضافة 18 لتر زيت هيدروليك</code> → تقرير صيانة تلقائي\n"
-        "  يُسجَّل تلقائياً: المعدة، الموقع، النوع، القطع، والحالة (منتهية — أو مفتوحة لو كتبت «محتاج / مطلوب / لازم»)\n"
-        "  وللصيغة المنظمة: /mt SKPU 40 | corrective | تغيير خرطوم\n"
+        "/link كود — ربط الحساب\n"
+        "/help — هذه القائمة"
     )
     if linked:
-        return base + "\n/link كود — إعادة ربط الحساب"
+        return base
     return (
-        "مرحباً بك في بوت إدارة المعدات والصيانات.\n"
-        "لربط حسابك: افتح الموقع → الملف الشخصي → انسخ كود الربط، ثم أرسل:\n"
+        "👋 <b>مرحباً بك في بوت إدارة المعدات والصيانة.</b>\n"
+        "لربط حسابك: افتح الموقع ← الملف الشخصي ← انسخ كود الربط، ثم أرسل:\n"
         "<code>/link 123456</code>\n\n" + base
     )
 
@@ -904,9 +1087,22 @@ def handle_update(token, update):
         else:
             cmd, args = "", text
         user = _get_linked_user(conn, chat_id)
+        # Deep link: t.me/<bot>?start=<link_code> links the account automatically
+        if cmd == "/start" and args and not user:
+            cmd = "/link"
 
-        if cmd in ("/start", "/help"):
-            send_message(token, chat_id, _help_text(linked=bool(user)))
+        if cmd == "/start":
+            if user:
+                send_message(token, chat_id, _start_text(user), reply_markup=MAIN_KB)
+            else:
+                send_message(token, chat_id, _help_text(False))
+            return
+
+        if cmd == "/help":
+            send_message(
+                token, chat_id, _help_text(linked=bool(user)),
+                reply_markup=MAIN_KB if user else None,
+            )
             return
 
         if cmd == "/link":
@@ -918,6 +1114,9 @@ def handle_update(token, update):
             ).fetchone()
             if not target:
                 send_message(token, chat_id, "❌ كود الربط غير صحيح أو منتهي. اطلب كوداً جديداً من صفحة الملف الشخصي.")
+                return
+            if user and target["id"] != user["id"]:
+                send_message(token, chat_id, "❌ هذا التليجرام مرتبط بالفعل بحساب آخر. ألغِ الربط من الموقع أولاً.")
                 return
             other = conn.execute(
                 "SELECT * FROM users WHERE telegram_chat_id = ? AND active = 1 AND id != ?",
@@ -933,20 +1132,54 @@ def handle_update(token, update):
             conn.commit()
             send_message(
                 token, chat_id,
-                f"✅ تم ربط الحساب: <b>{esc(target['full_name'])}</b> ({esc(D.ROLE_LABELS.get(target['role'], target['role']))}).\n"
-                + _help_text(True),
+                f"✅ تم ربط الحساب: <b>{esc(target['full_name'])}</b> ({esc(D.ROLE_LABELS.get(target['role'], target['role']))}).\n\n"
+                + _start_text(target),
+                reply_markup=MAIN_KB,
             )
             return
 
         if not user:
             send_message(
                 token, chat_id,
-                "هذا الحساب غير مرتبط. افتح الموقع → الملف الشخصي → انسخ كود الربط ثم أرسل:\n<code>/link الكود</code>",
+                "🔒 هذا الحساب غير مرتبط بعد. افتح الموقع ← الملف الشخصي ← انسخ كود الربط، ثم أرسل:\n"
+                "<code>/link 123456</code>",
             )
             return
 
+        # ---- reply-keyboard shortcuts (arrive as plain text) ----
+        if not cmd:
+            kb_text = text.strip()
+            if kb_text == "🔧 تقرير صيانة":
+                send_message(
+                    token, chat_id,
+                    "✍️ اكتب رقم المعدة ووصف العمل في رسالة واحدة، مثال:\n"
+                    "<code>SKPU 40 تم تغيير فلتر الزيت في أبو سنان</code>",
+                    reply_markup=MAIN_KB,
+                )
+                return
+            if kb_text == "📍 أين المعدة؟":
+                send_message(
+                    token, chat_id, "اكتب رقم المعدة فقط، مثال: <code>SKPU 40</code>",
+                    reply_markup=MAIN_KB,
+                )
+                return
+            if kb_text == "➕ إضافة معدة جديدة":
+                send_message(
+                    token, chat_id,
+                    "اكتب: <code>أضف معدة SKPU 99 في أبو سنان</code>",
+                    reply_markup=MAIN_KB,
+                )
+                return
+            if kb_text == "🧾 تقاريري الأخيرة":
+                cmd, args = "/my", ""
+            elif kb_text == "🏗️ المواقع والبريمات":
+                cmd, args = "/rigs", ""
+            elif kb_text == "❓ المساعدة":
+                send_message(token, chat_id, _help_text(True), reply_markup=MAIN_KB)
+                return
+
         # ---- linked commands ----
-        if cmd in ("/eq", "/equipment", "/معدة"):
+        if cmd in ("/eq", "/equipment", "/معدة", "/where", "/اين"):
             if not args:
                 send_message(token, chat_id, "اكتب رقم المعدة بعد الأمر، مثال: <code>/eq SKPU 01</code>")
                 return
@@ -980,7 +1213,7 @@ def handle_update(token, update):
                         lines.append(f"\n<b>{esc(r['yard_name'])}</b>")
                         last_yard = r["yard_name"]
                     kind = "" if r["site_type"] == "rig" else f" ({esc(D.SITE_TYPE_LABELS.get(r['site_type'], r['site_type']))})"
-                    lines.append(f"• <code>{esc(r['code'])}</code>{kind} — {r['eq_count']} معدة")
+                    lines.append(f"• {_site_emoji(r['id'])} <code>{esc(r['code'])}</code>{kind} — {r['eq_count']} معدة")
                 send_message(token, chat_id, "\n".join(lines))
             else:
                 site = conn.execute(
@@ -999,7 +1232,7 @@ def handle_update(token, update):
                     (site["id"],),
                 ).fetchall()
                 lines = [
-                    f"<b>الموقع:</b> {esc(site['yard_name'])} / <code>{esc(site['code'])}</code> — {esc(site['name'])}",
+                    f"<b>الموقع:</b> {esc(_site_display(site))}",
                     f"<b>النوع:</b> {esc(D.SITE_TYPE_LABELS.get(site['site_type'], site['site_type']))} — <b>الأونر:</b> {esc(site['owner_name'] or '—')}",
                     f"<b>عدد المعدات:</b> {len(eqs)}",
                 ]
@@ -1016,6 +1249,28 @@ def handle_update(token, update):
                     if len(eqs) > 30:
                         lines.append(f"… و{len(eqs) - 30} معدة أخرى.")
                 send_message(token, chat_id, "\n".join(lines))
+
+        elif cmd in ("/my", "/تقاريري"):
+            rows = conn.execute(
+                """SELECT m.id, m.title, m.mtype, m.status, m.reported_at, e.serial_no
+                   FROM maintenance m JOIN equipment e ON e.id = m.equipment_id
+                   WHERE m.created_by = ? ORDER BY m.id DESC LIMIT 5""",
+                (user["id"],),
+            ).fetchall()
+            if not rows:
+                send_message(
+                    token, chat_id,
+                    "📭 لم تسجّل أي تقرير صيانة بعد.\nجرّب: <code>SKPU 40 تم تغيير فلتر الزيت</code>",
+                )
+                return
+            lines = ["🧾 <b>آخر تقاريري:</b>"]
+            for m in rows:
+                lines.append(
+                    f"#{m['id']} {MSTATUS_EMOJI.get(m['status'], '')} <code>{esc(m['serial_no'])}</code> — "
+                    f"{esc(D.MTYPE_LABELS.get(m['mtype'], m['mtype']))}: {esc(m['title'])}"
+                    + (f" — {esc(m['reported_at'])}" if m["reported_at"] else "")
+                )
+            send_message(token, chat_id, "\n".join(lines))
 
         elif cmd == "/unassigned":
             if user["role"] != "admin":
@@ -1278,19 +1533,33 @@ def handle_update(token, update):
 # ----------------------------------------------------------------------------
 def poll_loop(stop_event=None):
     offset = None
+    conn = D.get_db()
+    try:
+        saved = (D.get_setting(conn, "telegram_update_offset", "") or "").strip()
+    finally:
+        conn.close()
+    try:
+        offset = int(saved) if saved else None
+    except ValueError:
+        offset = None
+    last_cmd_token = None
     while not (stop_event and stop_event.is_set()):
         token = ""
         enabled = "0"
         try:
             conn = D.get_db()
             try:
-                token = D.get_setting(conn, "telegram_bot_token", "") or ""
+                token = (D.get_setting(conn, "telegram_bot_token", "") or "").strip()
                 enabled = D.get_setting(conn, "telegram_enabled", "0") or "0"
             finally:
                 conn.close()
             if not token or enabled != "1":
+                last_cmd_token = None
                 time.sleep(3)
                 continue
+
+            if token != last_cmd_token and sync_commands(token):
+                last_cmd_token = token
 
             # heartbeat + bot username
             try:
@@ -1310,15 +1579,17 @@ def poll_loop(stop_event=None):
             if offset is not None:
                 params["offset"] = offset
             url = API_URL.format(token=token, method="getUpdates")
-            updates = []
             try:
                 resp = requests.get(url, params=params, timeout=35)
                 data = resp.json()
-                if data.get("ok"):
-                    updates = data.get("result", [])
-            except requests.RequestException:
-                time.sleep(2)
+            except (requests.RequestException, ValueError):
+                time.sleep(3)
                 continue
+            if not data.get("ok"):
+                _LOG.warning("getUpdates failed: %s", str(data.get("description") or "")[:200])
+                time.sleep(3)
+                continue
+            updates = data.get("result") or []
 
             conn = D.get_db()
             try:
@@ -1328,9 +1599,25 @@ def poll_loop(stop_event=None):
                 conn.close()
 
             for u in updates:
-                offset = u.get("update_id", 0) + 1
+                try:
+                    uid = int(u.get("update_id"))
+                except (TypeError, ValueError):
+                    continue
+                if offset is not None and uid < offset:
+                    continue
+                offset = uid + 1
                 try:
                     handle_update(token, u)
+                except Exception:
+                    traceback.print_exc()
+            if updates and offset is not None:
+                try:
+                    conn = D.get_db()
+                    try:
+                        D.set_setting(conn, "telegram_update_offset", str(offset))
+                        conn.commit()
+                    finally:
+                        conn.close()
                 except Exception:
                     traceback.print_exc()
         except Exception:
@@ -1339,10 +1626,12 @@ def poll_loop(stop_event=None):
 
 
 def run_bot_forever():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     poll_loop()
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     D.init_db()
     print("Telegram bot polling started...")
     poll_loop()

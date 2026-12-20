@@ -20,5 +20,6 @@ if PROJECT not in sys.path:
 
 os.environ.setdefault("TRS_BOT_MODE", "webhook")
 os.environ.setdefault("TRS_COOKIE_SECURE", "1")
+os.environ.setdefault("TRS_BEHIND_PROXY", "1")
 
 from app import app as application  # noqa: E402

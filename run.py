@@ -72,8 +72,9 @@ def main():
         print(f"  من أجهزة الشبكة: http://{ip}:{port}")
     else:
         print(f"  العنوان المحلي : http://{host}:{port}")
-    print("  الدخول الافتراضي: admin / admin123")
-    print("  غيّر كلمة المرور من: الملف الشخصي")
+    if bot_mode != "webhook":
+        print("  الدخول الافتراضي: admin / admin123")
+        print("  غيّر كلمة المرور من: الملف الشخصي")
     print("  تليجرام: الإعدادات ← أضف Bot Token ← فعّل البوت ← احفظ")
     print("  لإيقاف التشغيل: Ctrl+C")
     print("=" * 66)
