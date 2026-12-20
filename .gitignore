@@ -1,8 +1,11 @@
 # Runtime data & secrets (database contains bot token + password hashes)
 data/
+backups/
+dist/
 *.db
 *.db-wal
 *.db-shm
+*.zip
 
 # Python
 __pycache__/

@@ -1,0 +1,33 @@
+# Render Blueprint — full hosted TRS Workflow from this GitHub repository.
+#
+# How to use: Render Dashboard -> New -> Blueprint -> pick hossamheshem7-jpg/trs-workflow.
+# The paid 0.5c-512mb plan ($7/mo) + persistent disk ($0.25/GB/mo) keep
+# data/equipment.db (and the Telegram polling bot) alive across restarts and deploys.
+# Render's free web services use an ephemeral disk, so they are NOT suitable for real
+# data — use the free PythonAnywhere guide in README.md instead, or upgrade this blueprint.
+#
+# Optional: set TRS_ADMIN_PASSWORD when prompted (used only when the database is created
+# for the first time; default is admin123 — change it from Profile after first login).
+services:
+  - type: web
+    name: trs-workflow
+    runtime: python
+    plan: 0.5c-512mb
+    buildCommand: pip install -r requirements.txt
+    startCommand: python run.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: TRS_DATA_DIR
+        value: /var/data
+      - key: TRS_BOT_MODE
+        value: poll
+      - key: TRS_BEHIND_PROXY
+        value: "1"
+      - key: TRS_COOKIE_SECURE
+        value: "1"
+      - key: TRS_ADMIN_PASSWORD
+        sync: false
+    disk:
+      name: trs-data
+      mountPath: /var/data
+      sizeGB: 1

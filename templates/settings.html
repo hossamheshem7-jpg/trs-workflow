@@ -10,25 +10,37 @@
   <a href="#owners">🏢 الأونرز</a>
   <a href="#yards">🏗️ الياردات</a>
   <a href="#categories">🏷️ التصنيفات</a>
+  <a href="#backup">💾 النسخ الاحتياطي</a>
 </div>
 
 <section class="card settings-section" id="telegram">
   <div class="card-head">
     <div>
       <h2>🤖 بوت تليجرام</h2>
+      {% if bot_mode == 'webhook' %}
+      <div class="sub">هذا الخادم يعمل بوضع <b>Webhook</b>: تليجرام يرسل رسائل البوت إلى الموقع مباشرة، فلا يحتاج البوت لعملية دائمة منفصلة.</div>
+      {% else %}
       <div class="sub">يعمل البوت تلقائياً داخل التطبيق طالما ملف <code>run.py</code> شغال والتوكن صحيح ومفعّل.</div>
+      {% endif %}
     </div>
     <span>
       <span class="status-dot {{ 'online' if bot_online else 'offline' }}"></span>
       <b>{{ 'متصل ويعمل' if bot_online else 'غير متصل' }}</b>
+      <span class="chip ltr">{{ 'Webhook' if bot_mode == 'webhook' else 'Polling' }}</span>
       {% if bot_username %}<span class="chip ltr">@{{ bot_username }}</span>{% endif %}
     </span>
   </div>
 
-  {% if heartbeat %}<div class="help mb">آخر نبضة من البوت: {{ heartbeat|dt }}</div>{% endif %}
+  {% if heartbeat %}<div class="help mb">آخر نشاط مسجّل للبوت: {{ heartbeat|dt }}</div>{% endif %}
   {% if not enabled %}<div class="alert alert-warning"><span>البوت غير مفعّل حالياً. أضف التوكن وفعّل الخيار بالأسفل ثم احفظ.</span></div>{% endif %}
   {% if enabled and not token %}<div class="alert alert-warning"><span>البوت مفعّل لكن لا يوجد توكن — أضف توكن BotFather.</span></div>{% endif %}
-  {% if enabled and token and not bot_online %}<div class="alert alert-info"><span>إذا كان التوكن صحيحاً فانتظر 10–20 ثانية ثم حدّث الصفحة. تأكد أيضاً أن التطبيق يعمل عبر <code>python run.py</code> (وليس نسخة قديمة).</span></div>{% endif %}
+  {% if enabled and token and bot_mode == 'webhook' and not webhook_ok %}
+  <div class="alert alert-info"><span>وضع Webhook مفعّل على هذا الخادم، لكن البوت غير مربوط بعد. اضغط زر «حفظ وربط البوت» بالأسفل لتسجيل الويب هوك لدى تليجرام{% if public_url %} على <code class="ltr">{{ public_url }}</code>{% endif %}.</span></div>
+  {% endif %}
+  {% if enabled and token and bot_mode == 'webhook' and webhook_ok %}
+  <div class="alert alert-success"><span>البوت مربوط بالموقع عبر Webhook{% if public_url %} على <code class="ltr">{{ public_url }}</code>{% endif %}. إذا أعدت حفظ الإعدادات سيُعاد تسجيل الويب هوك تلقائياً.</span></div>
+  {% endif %}
+  {% if enabled and token and bot_mode != 'webhook' and not bot_online %}<div class="alert alert-info"><span>إذا كان التوكن صحيحاً فانتظر 10–20 ثانية ثم حدّث الصفحة. تأكد أيضاً أن التطبيق يعمل عبر <code>python run.py</code> (وليس نسخة قديمة).</span></div>{% endif %}
 
   <form method="post" action="{{ url_for('settings_telegram') }}">
     {{ csrf() }}
@@ -47,15 +59,16 @@
       </div>
     </div>
     <div class="form-actions">
-      <button class="btn btn-primary" type="submit">حفظ إعدادات تليجرام</button>
+      <button class="btn btn-primary" type="submit">{{ 'حفظ وربط البوت بالموقع (Webhook)' if bot_mode == 'webhook' else 'حفظ إعدادات تليجرام' }}</button>
+      {% if bot_mode == 'webhook' and public_url %}<span class="help">سيتم تسجيل الويب هوك على: <code class="ltr">{{ public_url }}/telegram/webhook/…</code></span>{% endif %}
     </div>
   </form>
 
   <h3 class="section-title mt">خطوات التشغيل أول مرة</h3>
   <ol class="steps">
-    <li>افتح تليجرام وابحث عن <code>@BotFather</code> ثم أرسل <code>/newbot</code> واختر اسماً ويوزرنيم للبوت.</li>
+    <li>افتح تليجرام وابحث عن <code>@BotFather</code> ثم أرسل <code>/newbot</code> واختر اسماً ويوزرنيم للبوت (أو استخدم التوكن الحالي).</li>
     <li>انسخ التوكن (Bot Token) وضعه في الحقل أعلاه، فعّل «تشغيل بوت تليجرام»، ثم احفظ.</li>
-    <li>انتظر 10–20 ثانية وحدّث الصفحة — يجب أن تظهر حالة «متصل ويعمل» واسم البوت.</li>
+    <li>{% if bot_mode == 'webhook' %}اضغط «حفظ وربط البوت بالموقع» — يسجّل الموقع الويب هوك لدى تليجرام تلقائياً وتظهر الحالة «متصل ويعمل» واسم البوت.{% else %}انتظر 10–20 ثانية وحدّث الصفحة — يجب أن تظهر حالة «متصل ويعمل» واسم البوت.{% endif %}</li>
     <li>لكل مستخدم: صفحة <a href="{{ url_for('profile') }}">الملف الشخصي</a> → انسخ كود الربط → أرسله للبوت بالشكل <code>/link 123456</code>.</li>
     <li>أوامر البوت: <code>/eq</code> · <code>/site</code> · <code>/rigs</code> · <code>/maint</code> · <code>/due</code> · <code>/status</code> · <code>/move</code> · <code>/mt</code> · <code>/help</code>.</li>
   </ol>
@@ -213,6 +226,17 @@
     <div class="field"><label>الترتيب</label><input type="number" name="sort_order" value="99"></div>
     <div class="field-full"><button class="btn btn-primary" type="submit">إضافة التصنيف</button></div>
   </form>
+</section>
+
+<section class="card settings-section" id="backup">
+  <div class="card-head">
+    <div>
+      <h2>💾 النسخ الاحتياطي</h2>
+      <div class="sub">تنزيل نسخة كاملة ومتسقة من قاعدة البيانات (المعدات، المواقع، الصيانات، المستخدمين، إعدادات البوت).</div>
+    </div>
+    <a class="btn btn-primary" href="{{ url_for('settings_backup_db') }}">⬇️ تنزيل نسخة احتياطية</a>
+  </div>
+  <div class="alert alert-warning"><span>الملف الناتج يحتوي على بيانات الدخول وتوكن البوت — احفظه في مكان آمن ولا تشاركه. لاستعادة البيانات على الاستضافة ارفع الملف باسم <code>data/equipment.db</code> بدلاً من الملف الموجود.</span></div>
 </section>
 
 {% endblock %}

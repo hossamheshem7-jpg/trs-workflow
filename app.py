@@ -14,7 +14,7 @@ from functools import wraps
 from io import BytesIO
 
 from flask import (
-    Flask, abort, flash, g, redirect, render_template, request, send_file,
+    Flask, Response, abort, flash, g, redirect, render_template, request, send_file,
     session, url_for,
 )
 from markupsafe import Markup, escape
@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import db as D
 import importer as IMP
 import reports as R
+import bot as BOT
 from bot import notify_async
 
 PER_PAGE = 25
@@ -140,8 +141,13 @@ def create_app():
         MAX_CONTENT_LENGTH=25 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("TRS_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"),
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
+    if os.environ.get("TRS_BEHIND_PROXY", "").strip().lower() in ("1", "true", "yes"):
+        # Trust X-Forwarded-* headers from the hosting reverse proxy (Render & similar)
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     D.init_db()
     try:
@@ -177,7 +183,8 @@ def create_app():
                 session.pop("user_id", None)
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_urlsafe(32)
-        if request.method == "POST":
+        # Telegram webhook posts are authenticated by their own secret (path + header), not by a browser session
+        if request.method == "POST" and request.endpoint != "telegram_webhook":
             sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
             if not hmac.compare_digest(str(sent), str(session.get("csrf_token", ""))):
                 abort(400, description="انتهت صلاحية الجلسة أو الطلب غير صالح. أعد تحميل الصفحة وحاول مرة أخرى.")
@@ -1529,8 +1536,14 @@ def create_app():
         token = D.get_setting(conn, "telegram_bot_token", "")
         enabled = D.get_setting(conn, "telegram_enabled", "0") == "1"
         heartbeat = D.get_setting(conn, "bot_heartbeat", "")
+        bot_mode = BOT.bot_mode()
+        webhook_ok = D.get_setting(conn, "telegram_webhook_ok", "0") == "1"
+        webhook_url = D.get_setting(conn, "telegram_webhook_url", "")
+        public_url = BOT.public_base_url(request.url_root)
         bot_online = False
-        if heartbeat:
+        if bot_mode == "webhook":
+            bot_online = bool(enabled and token and webhook_ok)
+        elif heartbeat:
             try:
                 hb = datetime.strptime(heartbeat, "%Y-%m-%d %H:%M:%S")
                 bot_online = (datetime.now() - hb).total_seconds() < 97
@@ -1540,6 +1553,8 @@ def create_app():
             "settings.html", owners=owners, yards=yards, categories=categories, token=token,
             enabled=enabled, heartbeat=heartbeat, bot_online=bot_online,
             bot_username=D.get_setting(conn, "bot_username", ""),
+            bot_mode=bot_mode, webhook_ok=webhook_ok, webhook_url=webhook_url,
+            public_url=public_url,
         )
 
     @app.route("/settings/telegram", methods=["POST"])
@@ -1548,21 +1563,63 @@ def create_app():
         conn = db()
         old_token = D.get_setting(conn, "telegram_bot_token", "")
         token = (request.form.get("token") or "").strip()
+        want_enabled = bool(request.form.get("enabled"))
         D.set_setting(conn, "telegram_bot_token", token)
-        D.set_setting(conn, "telegram_enabled", "1" if request.form.get("enabled") else "0")
+        D.set_setting(conn, "telegram_enabled", "1" if want_enabled else "0")
         org = clean_text(request.form.get("org_name"))
         if org:
             D.set_setting(conn, "org_name", org)
-        if token != old_token:
+        token_changed = token != old_token
+        if token_changed:
             D.set_setting(conn, "bot_heartbeat", "")
             D.set_setting(conn, "bot_username", "")
             D.set_setting(conn, "telegram_update_offset", "")
+            D.set_setting(conn, "telegram_last_update_id", "")
         conn.commit()
-        if request.form.get("enabled") and not token:
+        if BOT.bot_mode() == "webhook":
+            ok, msg = BOT.sync_webhook(request.url_root, rotate_secret=token_changed)
+            if want_enabled and token:
+                flash(msg, "success" if ok else "error")
+            else:
+                flash("تم حفظ الإعدادات. البوت غير مفعّل حالياً.", "success")
+            return redirect(url_for("settings_page") + "#telegram")
+        if want_enabled and not token:
             flash("تم الحفظ، لكن التوكن فارغ — البوت لن يعمل حتى تضيف توكن من BotFather.", "warning")
-        else:
+        elif want_enabled:
             flash("تم حفظ إعدادات تليجرام. البوت يعمل تلقائياً مع التطبيق خلال ثوانٍ (لو التوكن صحيح ومفعّل).", "success")
+        else:
+            flash("تم حفظ الإعدادات. البوت غير مفعّل حالياً.", "success")
         return redirect(url_for("settings_page") + "#telegram")
+
+    @app.route("/settings/backup.db")
+    @admin_required
+    def settings_backup_db():
+        """Download a consistent snapshot of the SQLite database (admin only; contains secrets)."""
+        import tempfile
+        conn = db()
+        tmp_dir = D.DATA_DIR / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix="trs-backup-", suffix=".db", dir=str(tmp_dir))
+        os.close(fd)
+        try:
+            dest = sqlite3.connect(tmp_path)
+            try:
+                conn.backup(dest)
+            finally:
+                dest.close()
+            with open(tmp_path, "rb") as fh:
+                payload = fh.read()
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        return Response(
+            payload,
+            mimetype="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="trs-backup-{stamp}.db"'},
+        )
 
     @app.route("/settings/owners/save", methods=["POST"])
     @admin_required
@@ -1717,6 +1774,27 @@ def create_app():
         conn.commit()
         flash("تم إلغاء ربط التليجرام.", "info")
         return redirect(url_for("profile"))
+
+    # ========================================================================
+    # TELEGRAM WEBHOOK (hosted mode; authenticated by path secret + header)
+    # ========================================================================
+    @app.route("/telegram/webhook/<secret>", methods=["POST"])
+    def telegram_webhook(secret):
+        conn = db()
+        token = (D.get_setting(conn, "telegram_bot_token", "") or "").strip()
+        enabled = D.get_setting(conn, "telegram_enabled", "0") == "1"
+        expected = (D.get_setting(conn, "telegram_webhook_secret", "") or "").strip()
+        sent = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
+        if (
+            not token or not enabled or not expected
+            or not hmac.compare_digest(str(secret), expected)
+            or not hmac.compare_digest(sent, expected)
+        ):
+            return Response("forbidden", status=403, mimetype="text/plain")
+        update = request.get_json(silent=True)
+        if isinstance(update, dict):
+            BOT.process_webhook_update(update)
+        return Response("ok", mimetype="text/plain")
 
     # ========================================================================
     # HEALTH + ERRORS

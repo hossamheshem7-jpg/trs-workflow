@@ -5,7 +5,9 @@ Run standalone:  python bot.py
 Or it starts automatically inside run.py when a token is saved and enabled.
 """
 import html
+import os
 import re
+import secrets
 import threading
 import time
 import traceback
@@ -62,6 +64,143 @@ def send_message(token, chat_id, text):
 
 def _chunks(text, size):
     return [text[i:i + size] for i in range(0, len(text), size)] or [""]
+
+
+# ----------------------------------------------------------------------------
+# delivery mode: long polling (local / always-on server) or webhook (hosted)
+# ----------------------------------------------------------------------------
+def bot_mode():
+    """'poll' (default: requires an always-on process) or 'webhook' (TRS_BOT_MODE=webhook)."""
+    return ((os.environ.get("TRS_BOT_MODE") or "poll").strip().lower())
+
+
+def public_base_url(request_base=""):
+    """Public HTTPS base URL of the site (TRS_PUBLIC_URL env > stored setting > given base)."""
+    url = (os.environ.get("TRS_PUBLIC_URL") or "").strip()
+    if not url:
+        try:
+            conn = D.get_db()
+            try:
+                url = (D.get_setting(conn, "telegram_public_url", "") or "").strip()
+            finally:
+                conn.close()
+        except Exception:
+            url = ""
+    if not url:
+        url = (request_base or "").strip()
+    url = url.rstrip("/")
+    low = url.lower()
+    # Telegram only accepts HTTPS webhooks; upgrade non-local http links automatically
+    if low.startswith("http://") and not any(h in low for h in ("localhost", "127.0.0.1")):
+        url = "https://" + url[len("http://"):]
+    return url
+
+
+def ensure_webhook_secret(conn, rotate=False):
+    """Return the webhook path/header secret, creating (or rotating) it when needed."""
+    sec = "" if rotate else (D.get_setting(conn, "telegram_webhook_secret", "") or "")
+    if not sec:
+        sec = secrets.token_urlsafe(32)  # fits Telegram's allowed A-Za-z0-9_- charset
+        D.set_setting(conn, "telegram_webhook_secret", sec)
+    return sec
+
+
+def sync_webhook(request_base="", rotate_secret=False):
+    """Register (or remove) the Telegram webhook from current DB settings.
+
+    Used when TRS_BOT_MODE=webhook: Telegram pushes each update to
+    <public_url>/telegram/webhook/<secret> so no always-on polling process is needed.
+    Returns (ok: bool, message: str).
+    """
+    conn = D.get_db()
+    try:
+        token = (D.get_setting(conn, "telegram_bot_token", "") or "").strip()
+        enabled = D.get_setting(conn, "telegram_enabled", "0") == "1"
+        base = public_base_url(request_base)
+        if base:
+            D.set_setting(conn, "telegram_public_url", base)
+        if not token or not enabled:
+            if token and D.get_setting(conn, "telegram_webhook_ok", "0") == "1":
+                try:
+                    tg_call(token, "deleteWebhook", timeout=15)
+                except Exception:
+                    pass
+            D.set_setting(conn, "telegram_webhook_ok", "0")
+            D.set_setting(conn, "telegram_webhook_url", "")
+            conn.commit()
+            return (False, "البوت غير مفعّل أو التوكن فارغ.")
+        if not base.lower().startswith("https://"):
+            D.set_setting(conn, "telegram_webhook_ok", "0")
+            D.set_setting(conn, "telegram_webhook_url", "")
+            conn.commit()
+            return (False, "وضع Webhook يحتاج رابط موقع عام https:// — افتح الموقع من رابطه العام ثم أعد الحفظ، أو اضبط TRS_PUBLIC_URL.")
+        secret = ensure_webhook_secret(conn, rotate=rotate_secret)
+        url = f"{base}/telegram/webhook/{secret}"
+        try:
+            me = tg_call(token, "getMe", timeout=15)
+            res = tg_call(
+                token, "setWebhook", timeout=25, url=url, secret_token=secret,
+                allowed_updates=["message"], drop_pending_updates=True,
+            )
+        except Exception as exc:
+            D.set_setting(conn, "telegram_webhook_ok", "0")
+            D.set_setting(conn, "telegram_webhook_url", "")
+            conn.commit()
+            return (False, f"تعذر الاتصال بتليجرام: {exc}")
+        if me.get("ok"):
+            D.set_setting(conn, "bot_username", me["result"].get("username", ""))
+        if res.get("ok"):
+            D.set_setting(conn, "telegram_webhook_ok", "1")
+            D.set_setting(conn, "telegram_webhook_url", url)
+            D.set_setting(conn, "telegram_webhook_set_at", D.now_str())
+            D.set_setting(conn, "bot_heartbeat", D.now_str())
+            D.set_setting(conn, "telegram_update_offset", "")
+            conn.commit()
+            return (True, "تم حفظ الإعدادات وربط البوت بالموقع عبر Webhook — أرسل رسالة للبوت للتجربة.")
+        D.set_setting(conn, "telegram_webhook_ok", "0")
+        D.set_setting(conn, "telegram_webhook_url", "")
+        conn.commit()
+        return (False, "تليجرام رفض تسجيل الـ Webhook: " + str(res.get("description") or res))
+    finally:
+        conn.close()
+
+
+def process_webhook_update(update):
+    """Handle one Telegram update delivered by webhook (deduplicated by update_id)."""
+    if not isinstance(update, dict):
+        return True
+    uid = update.get("update_id")
+    if uid is None:
+        return True
+    conn = D.get_db()
+    try:
+        token = (D.get_setting(conn, "telegram_bot_token", "") or "").strip()
+        enabled = D.get_setting(conn, "telegram_enabled", "0") == "1"
+        if not token or not enabled:
+            return True
+        last = (D.get_setting(conn, "telegram_last_update_id", "") or "").strip()
+        if last:
+            try:
+                if int(uid) <= int(last):
+                    return True  # duplicate delivery (Telegram retry) — already handled
+            except (TypeError, ValueError):
+                pass
+        D.set_setting(conn, "bot_heartbeat", D.now_str())
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        handle_update(token, update)
+    except Exception:
+        traceback.print_exc()
+    finally:
+        conn = D.get_db()
+        try:
+            D.set_setting(conn, "telegram_last_update_id", str(uid))
+            conn.commit()
+        finally:
+            conn.close()
+    return True
 
 
 # ----------------------------------------------------------------------------

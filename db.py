@@ -9,11 +9,22 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+# Data directory can be redirected (e.g. a persistent disk on a hosting platform)
+# via the TRS_DATA_DIR environment variable; defaults to ./data next to the code.
+_env_data_dir = (os.environ.get("TRS_DATA_DIR") or "").strip()
+if _env_data_dir:
+    DATA_DIR = Path(_env_data_dir).expanduser()
+    if not DATA_DIR.is_absolute():
+        DATA_DIR = (BASE_DIR / DATA_DIR).resolve()
+else:
+    DATA_DIR = BASE_DIR / "data"
 DB_PATH = DATA_DIR / "equipment.db"
 IMPORT_DIR = DATA_DIR / "imports"
 SOURCE_DIR = DATA_DIR / "source"
 SOURCE_XLSX = SOURCE_DIR / "TRS - Equipment Asset list - Cleared (1) - Copy.xlsx"
+# Bundled copy of the source workbook (tracked in git) used to seed a brand-new
+# empty database on a fresh deployment when data/source/*.xlsx is not present.
+SEED_XLSX = BASE_DIR / "seed" / "equipment_seed.xlsx"
 SECRET_PATH = DATA_DIR / "secret.key"
 
 
@@ -340,7 +351,7 @@ def init_db():
 
         # default admin
         if conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] == 0:
-            pwd = os.environ.get("TRS_ADMIN_PASSWORD", "admin123")
+            pwd = (os.environ.get("TRS_ADMIN_PASSWORD") or "").strip() or "admin123"
             conn.execute(
                 "INSERT INTO users(username, password_hash, full_name, role, active, link_code, created_at) "
                 "VALUES(?, ?, ?, 'admin', 1, ?, ?)",

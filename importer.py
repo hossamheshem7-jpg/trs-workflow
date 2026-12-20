@@ -8,6 +8,7 @@ from datetime import date, datetime
 import openpyxl
 
 from db import (
+    SEED_XLSX,
     SOURCE_XLSX,
     get_db,
     normalize_serial,
@@ -670,15 +671,16 @@ def import_workbook(path, filename, user_id=None):
 
 def ensure_initial_import():
     """Auto-import the bundled source workbook on first run (empty database)."""
+    src = SOURCE_XLSX if SOURCE_XLSX.exists() else SEED_XLSX
     init_needed = False
     conn = get_db()
     try:
         n_eq = conn.execute("SELECT COUNT(*) AS c FROM equipment").fetchone()["c"]
         n_batches = conn.execute("SELECT COUNT(*) AS c FROM import_batches").fetchone()["c"]
         admin = conn.execute("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").fetchone()
-        init_needed = (n_eq == 0 and n_batches == 0 and SOURCE_XLSX.exists())
+        init_needed = (n_eq == 0 and n_batches == 0 and src.exists())
     finally:
         conn.close()
     if init_needed:
-        return import_workbook(str(SOURCE_XLSX), SOURCE_XLSX.name, admin["id"] if admin else None)
+        return import_workbook(str(src), src.name, admin["id"] if admin else None)
     return None
