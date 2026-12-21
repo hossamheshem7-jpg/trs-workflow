@@ -2,31 +2,30 @@
 {% from "_macros.html" import csrf, loc_badge with context %}
 {% block title %}{{ 'تعديل صيانة' if mode == 'edit' else 'صيانة جديدة' }}{% endblock %}
 {% block page_title %}{{ 'تعديل أمر الصيانة #' ~ record.id if mode == 'edit' else 'تسجيل أمر صيانة جديد' }}{% endblock %}
-{% block page_sub %}{% if eq %}المعدة: {{ eq.serial_no }} — {{ eq.category_name or '' }}{% else %}اختر المعدة ثم أدخل تفاصيل الصيانة{% endif %}{% endblock %}
+{% block page_sub %}{% if eq %}المعدة: {{ eq.serial_no }} — {{ eq.category_name or '' }} · النموذج الرسمي <b dir="ltr">QHSEF 074</b>{% else %}اختر المعدة ثم املأ نموذج الصيانة الرسمي <b dir="ltr">QHSEF 074</b>{% endif %}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/qhsef074.css', v='20261221-q074') }}">
+{% endblock %}
 {% block content %}
 
-{% set has = record is not none %}
-{% set v_mtype = record['mtype'] if has and 'mtype' in record.keys() and record['mtype'] else 'corrective' %}
-{% set v_priority = record['priority'] if has and 'priority' in record.keys() and record['priority'] else 'normal' %}
-{% set v_status = record['status'] if has and 'status' in record.keys() and record['status'] else 'open' %}
-{% set v_reported = record['reported_at'] if has and 'reported_at' in record.keys() and record['reported_at'] else today %}
-{% set v_started = record['started_at'] if has and 'started_at' in record.keys() and record['started_at'] else '' %}
-{% set v_completed = record['completed_at'] if has and 'completed_at' in record.keys() and record['completed_at'] else '' %}
-{% set v_cost = record['cost'] if has and 'cost' in record.keys() and record['cost'] else '' %}
-{% set v_title = record['title'] if has and 'title' in record.keys() and record['title'] else '' %}
-{% set v_desc = record['description'] if has and 'description' in record.keys() and record['description'] else '' %}
-{% set v_parts = record['parts'] if has and 'parts' in record.keys() and record['parts'] else '' %}
-{% set v_vendor = record['vendor'] if has and 'vendor' in record.keys() and record['vendor'] else '' %}
-{% set v_notes = record['notes'] if has and 'notes' in record.keys() and record['notes'] else '' %}
+{% set v = sheet %}
+{% set v_title = v.title or '' %}
+{% set v_priority = record['priority'] if record and record['priority'] else 'normal' %}
+{% set v_status = record['status'] if record and record['status'] else 'open' %}
+{% set v_started = record['started_at'] if record and record['started_at'] else '' %}
+{% set v_cost = record['cost'] if record and record['cost'] else '' %}
+{% set v_vendor = record['vendor'] if record and record['vendor'] else '' %}
 
 {% if mode == 'new' %}
 <div class="alert alert-info">
-  <span>💡 عند تسجيل صيانة لمعدة مسكّنة تتحول حالتها تلقائياً إلى <b>«تحت الصيانة»</b> طالما يوجد أمر مفتوح أو جاري التنفيذ، وتعود إلى <b>«مسكّن»</b> عند إغلاق كل الأوامر المفتوحة.</span>
+  <span>💡 أي صيانة تتسجل من هنا بتتكتب على نموذج <b dir="ltr">QHSEF 074 — Maintenance Request / Report</b> الرسمي. عند تسجيل صيانة لمعدة مسكّنة تتحول حالتها تلقائياً إلى <b>«تحت الصيانة»</b> طالما يوجد أمر مفتوح أو جاري التنفيذ، وتعود إلى <b>«مسكّن»</b> عند إغلاق كل الأوامر المفتوحة.</span>
 </div>
 {% endif %}
 
-<form method="post" action="{{ url_for('maintenance_edit', mid=record.id) if mode == 'edit' else url_for('maintenance_new') }}">
+<form method="post" id="maintForm" action="{{ url_for('maintenance_edit', mid=record.id) if mode == 'edit' else url_for('maintenance_new') }}">
   {{ csrf() }}
+  {% if v.mtype_legacy %}<input type="hidden" name="mtype_legacy" value="{{ v.mtype_legacy }}">{% endif %}
+
   <section class="card">
     <div class="card-head">
       <h2>🔧 المعدة</h2>
@@ -34,37 +33,223 @@
     </div>
 
     {% if mode == 'new' %}
-      {% set sel_eq = (preset.id if preset else (request.form.get('equipment_id')|int if request.form.get('equipment_id') else 0)) %}
+      {% set sel_eq = preset.id if preset else (request.form.get('equipment_id')|int if request.form.get('equipment_id') else 0) %}
       <div class="field">
         <label for="mt-eq">اختر المعدة <span class="req">*</span></label>
         <select id="mt-eq" name="equipment_id" required>
           <option value="">— اختر المعدة —</option>
           {% for o in eq_options %}
-          <option value="{{ o.id }}" {{ 'selected' if sel_eq == o.id }}>{{ o.serial_no }} — {{ o.category_name or 'غير مصنف' }}{% if o.site_code %} — {{ o.yard_name }} / {{ o.site_code }}{% else %} — غير مسكّن{% endif %}</option>
+          {% set o_loc = (o.yard_name ~ ' / ' if o.yard_name else '') ~ (o.site_code or '') %}
+          <option value="{{ o.id }}"
+                  data-category="{{ o.category_name or '' }}"
+                  data-serial="{{ o.serial_no or '' }}"
+                  data-location="{{ o_loc if o.site_code else '' }}"
+                  {{ 'selected' if sel_eq == o.id }}>{{ o.serial_no }} — {{ o.category_name or 'غير مصنف' }}{% if o.site_code %} — {{ o.yard_name }} / {{ o.site_code }}{% else %} — غير مسكّن{% endif %}</option>
           {% endfor %}
         </select>
-        {% if not eq_options %}<span class="help">لا توجد معدات متاحة في نطاق صلاحيتك.</span>{% endif %}
+        {% if not eq_options %}<span class="help">لا توجد معدات متاحة في نطاق صلاحيتك.</span>{% else %}<span class="help">بيانات Unit Name و Unit No. و Locations بتتملأ تلقائياً من المعدة، وتقدر تعدّلها.</span>{% endif %}
       </div>
     {% else %}
       <div class="kv">
         <div><dt>رقم المعدة</dt><dd><a class="serial-link" href="{{ url_for('equipment_detail', eq_id=eq.id) }}">{{ eq.serial_no }}</a></dd></div>
         <div><dt>التصنيف</dt><dd>{{ eq.category_name or 'غير مصنف' }}</dd></div>
         <div><dt>الوصف</dt><dd>{{ eq.description or '—' }}</dd></div>
-        <div><dt>الموقع الحالي</dt><dd>{% if record.site_code %}{{ loc_badge(record.current_site_id, record.site_code, yard=record.yard_name) }}{% else %}{{ loc_badge(None) }}{% endif %}</dd></div>
+        <div><dt>الموقع الحالي</dt><dd>{% if record.cur_site_code %}{{ loc_badge(eq.current_site_id, record.cur_site_code, yard=record.cur_yard_name) }}{% else %}{{ loc_badge(None) }}{% endif %}</dd></div>
       </div>
     {% endif %}
   </section>
 
   <section class="card">
-    <div class="card-head"><h2>🛠️ تفاصيل الصيانة</h2></div>
+    <div class="card-head">
+      <div>
+        <h2>📋 <span dir="ltr">QHSEF 074 — Maintenance Request / Report</span></h2>
+        <div class="sub">النموذج الرسمي للصيانة — الحقول هنا هي اللي بتطبع على الورقة.</div>
+      </div>
+      <div class="form-row">
+        {% if mode == 'edit' %}
+        <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_print', mid=record.id) }}" target="_blank" rel="noopener">🖨️ طباعة النموذج</a>
+        {% endif %}
+        <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_print_blank') }}" target="_blank" rel="noopener">📄 نموذج فارغ للطباعة</a>
+        <a class="btn btn-sm btn-ghost" href="{{ url_for('static', filename='forms/QHSEF-074-Maintenance-Request-Report.doc') }}" download>⬇ نموذج Word الأصلي</a>
+      </div>
+    </div>
+
+    <div class="q074-legend">
+      <span><b>Defect Description</b> وصف العطل (إجباري عملياً)</span>
+      <span><b>Technical Report</b> تقرير العمل المنفّذ</span>
+      <span><b>Type of Maintenance</b> وقائية / علاجية</span>
+      <span><b>Repair Acceptance</b> القبول أو الرفض (مع NCR لو مرفوض)</span>
+    </div>
+
+    <div class="q074-edit-wrap">
+      <table class="q074-table q074-edit" dir="ltr">
+        <colgroup>
+          <col style="width:13.89%"><col style="width:6.95%"><col style="width:12.58%">
+          <col style="width:2.66%"><col style="width:2.66%"><col style="width:11.27%">
+          <col style="width:1.39%"><col style="width:9.02%"><col style="width:10.43%">
+          <col style="width:8.33%"><col style="width:12.50%"><col style="width:8.33%">
+        </colgroup>
+        <tbody>
+          <tr>
+            <td class="q-label">Charge To</td>
+            <td colspan="6"><input type="text" name="charge_to" value="{{ v.charge_to or '' }}" placeholder="الجهة / الأمر الموجّه إليه" aria-label="Charge To"></td>
+            <td class="q-label" colspan="2">Date</td>
+            <td colspan="3"><input type="date" name="reported_at" value="{{ v.date or today }}" aria-label="Date"></td>
+          </tr>
+          <tr>
+            <td class="q-label">Unit Name</td>
+            <td colspan="6"><input type="text" name="unit_name" id="q-unit-name" value="{{ v.unit_name or '' }}" placeholder="اسم / تصنيف الوحدة" aria-label="Unit Name"></td>
+            <td class="q-label" colspan="2">Unit No.</td>
+            <td colspan="3"><input type="text" name="unit_no" id="q-unit-no" value="{{ v.unit_no or '' }}" placeholder="رقم المعدة" aria-label="Unit No."></td>
+          </tr>
+          <tr>
+            <td class="q-label">Hours / Km</td>
+            <td colspan="6"><input type="text" name="hours_km" value="{{ v.hours_km or '' }}" placeholder="ساعات التشغيل / القراءة" aria-label="Hours / Km"></td>
+            <td class="q-label" colspan="2">Locations</td>
+            <td colspan="3"><input type="text" name="location_text" id="q-location" value="{{ v.locations or '' }}" placeholder="الموقع / اليارد" aria-label="Locations"></td>
+          </tr>
+          <tr>
+            <td class="q-label" colspan="7">Type of Maintenance</td>
+            <td class="q-label" colspan="2"><label class="q-choice" for="mt-preventive">Preventive</label></td>
+            <td class="q-checkcell"><input type="radio" id="mt-preventive" name="mtype" value="preventive" {{ 'checked' if v.form_preventive }} aria-label="Preventive"></td>
+            <td class="q-label"><label class="q-choice" for="mt-corrective">Corrective</label></td>
+            <td class="q-checkcell"><input type="radio" id="mt-corrective" name="mtype" value="corrective" {{ 'checked' if v.form_corrective }} aria-label="Corrective"></td>
+          </tr>
+
+          <tr>
+            <td class="q-box q-defect" colspan="12">
+              <div class="q074-fill">
+                <div class="q074-box-title">Defect Description</div>
+                <div class="q074-defect-body">
+                  <textarea name="description" id="q-desc" rows="4" placeholder="اكتب وصف العطل أو الأعمال المطلوبة بالتفصيل..." aria-label="Defect Description">{{ v.description or '' }}</textarea>
+                </div>
+                <div class="q074-pair">
+                  <div>
+                    <b>Ordered By:</b>
+                    <div class="q074-area"><input type="text" name="ordered_by" value="{{ v.ordered_by or '' }}" placeholder="اسم طالب الصيانة" aria-label="Ordered By"></div>
+                  </div>
+                  <div>
+                    <b>Approved By:</b>
+                    <div class="q074-area"><input type="text" name="approved_by" value="{{ v.approved_by or '' }}" placeholder="اسم المعتمد" aria-label="Approved By"></div>
+                  </div>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="q-box q-tech" colspan="12">
+              <div class="q074-fill">
+                <div class="q074-box-title">Technical Report</div>
+
+                <div class="q074-lab q074-u">Inspection Result:</div>
+                <div class="q074-area q074-area-insp">
+                  <textarea name="inspection_result" rows="2" placeholder="نتيجة الفحص الفني..." aria-label="Inspection Result">{{ v.inspection_result or '' }}</textarea>
+                </div>
+
+                <div class="q074-lab q074-u">Description of Work Completed:</div>
+                <div class="q074-area q074-area-work">
+                  <textarea name="work_done" rows="4" placeholder="وصف الأعمال التي تم تنفيذها..." aria-label="Description of Work Completed">{{ v.work_done or '' }}</textarea>
+                </div>
+
+                <div class="q074-lab q074-u">Spare Parts Used:</div>
+                <div class="q074-area q074-area-parts">
+                  <textarea name="parts" rows="2" placeholder="قطع الغيار المستخدمة..." aria-label="Spare Parts Used">{{ v.parts or '' }}</textarea>
+                </div>
+
+                <div class="q074-lab">Material Requisition No &amp; date:</div>
+                <div class="q074-area q074-area-mat">
+                  <textarea name="material_req" rows="1" placeholder="رقم طلب الصرف وتاريخه..." aria-label="Material Requisition No & date">{{ v.material_req or '' }}</textarea>
+                </div>
+
+                <div class="q074-pair">
+                  <div>
+                    <b>Work Completed By:</b>
+                    <div class="q074-area"><input type="text" name="work_completed_by" value="{{ v.work_completed_by or '' }}" placeholder="اسم المنفّذ" aria-label="Work Completed By"></div>
+                  </div>
+                  <div>
+                    <b>Work Completed Date:</b>
+                    <div class="q074-area"><input type="date" name="completed_at" value="{{ v.work_completed_date or '' }}" aria-label="Work Completed Date"></div>
+                  </div>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="q-center q-bold" colspan="12">Repair Review &amp; Acceptance</td>
+          </tr>
+          <tr>
+            <td class="q-mid q-bold q074-u" colspan="2">Repair Acceptance</td>
+            <td class="q-acc-cell" colspan="6">
+              <label><input type="radio" name="acceptance" value="accepted" {{ 'checked' if v.accepted }}> <span>Accepted</span></label>
+            </td>
+            <td class="q-acc-cell" colspan="4">
+              <label><input type="radio" name="acceptance" value="not_accepted" {{ 'checked' if v.not_accepted }}> <span>Not Accepted</span></label>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="q-box q-comments" colspan="12">
+              <div class="q074-fill">
+                <div class="q074-lab q074-u">Comments:</div>
+                <div class="q074-area q074-area-comments">
+                  <textarea name="notes" rows="3" placeholder="أي تعليقات أو ملاحظات..." aria-label="Comments">{{ v.comments or '' }}</textarea>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="q-ncr-cell" colspan="12">
+              <div class="q-ncr-line">
+                <span>If not accepted – Non conformance report must be raised (NCR No.</span>
+                <input type="text" name="ncr_no" value="{{ v.ncr_no or '' }}" aria-label="NCR No." placeholder="NCR No.">
+                <span>)</span>
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td colspan="6">
+              <b>Work Checked By:</b>
+              <input type="text" name="checked_by" value="{{ v.checked_by or '' }}" placeholder="اسم الفاحص / المراجع" aria-label="Work Checked By">
+            </td>
+            <td colspan="6">
+              <b>Check Date:</b>
+              <input type="date" name="check_date" value="{{ v.check_date or '' }}" aria-label="Check Date">
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>🗂️ بيانات المتابعة الداخلية</h2>
+        <div class="sub">حقول إدارة النظام فقط — لا تظهر على النموذج المطبوع.</div>
+      </div>
+    </div>
+    {% if v.mtype_legacy %}
+    <div class="alert alert-info" style="margin-bottom:12px">
+      <span>ℹ️ هذا السجل مسجّل بنوع صيانة قديم: <b>{{ L.mtype.get(v.mtype_legacy, v.mtype_legacy) }}</b> — سيُحفظ كما هو، ويُطبع على النموذج كـ <b>{{ 'Corrective' if v.mtype_legacy == 'major' else 'Preventive' }}</b>. لو اخترت Preventive أو Corrective بالأعلى هيتحوّل النوع للنوع الجديد.</span>
+    </div>
+    {% endif %}
     <div class="form-grid cols-3">
+      <div class="field field-full">
+        <label for="mt-title">عنوان مختصر للصيانة (اختياري)</label>
+        <input id="mt-title" type="text" name="title" value="{{ v_title }}" placeholder="مثال: تغيير خرطوم هيدروليك / فحص دوري — لو تُرك فارغاً يُكتب تلقائياً من أول سطر في وصف العطل">
+      </div>
       <div class="field">
-        <label for="mt-type">نوع الصيانة <span class="req">*</span></label>
-        <select id="mt-type" name="mtype" required>
-          {% for key, label in L.mtype.items() %}
-          <option value="{{ key }}" {{ 'selected' if v_mtype == key }}>{{ label }}</option>
+        <label for="mt-status">الحالة</label>
+        <select id="mt-status" name="status">
+          {% for key, label in L.mstatus.items() %}
+          <option value="{{ key }}" {{ 'selected' if v_status == key }}>{{ label }}</option>
           {% endfor %}
         </select>
+        <span class="help">عند اختيار «منتهية» بدون تاريخ انتهاء يُسجَّل تاريخ اليوم تلقائياً.</span>
       </div>
       <div class="field">
         <label for="mt-priority">الأولوية</label>
@@ -75,37 +260,9 @@
         </select>
       </div>
       <div class="field">
-        <label for="mt-status">الحالة</label>
-        <select id="mt-status" name="status">
-          {% for key, label in L.mstatus.items() %}
-          <option value="{{ key }}" {{ 'selected' if v_status == key }}>{{ label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-
-      <div class="field field-full">
-        <label for="mt-title">عنوان / سبب الصيانة <span class="req">*</span></label>
-        <input id="mt-title" type="text" name="title" required value="{{ v_title }}" placeholder="مثال: تغيير خرطوم هيدروليك / فحص دوري / عمرة كبرى">
-      </div>
-      <div class="field field-full">
-        <label for="mt-desc">وصف تفصيلي للأعطال أو الأعمال المطلوبة</label>
-        <textarea id="mt-desc" name="description" placeholder="اكتب تفاصيل العطل أو نطاق العمل المطلوب">{{ v_desc }}</textarea>
-      </div>
-
-      <div class="field">
-        <label for="mt-reported">تاريخ البلاغ / التسجيل</label>
-        <input id="mt-reported" type="date" name="reported_at" value="{{ v_reported }}">
-      </div>
-      <div class="field">
         <label for="mt-started">تاريخ بدء التنفيذ</label>
         <input id="mt-started" type="date" name="started_at" value="{{ v_started }}">
       </div>
-      <div class="field">
-        <label for="mt-completed">تاريخ الانتهاء</label>
-        <input id="mt-completed" type="date" name="completed_at" value="{{ v_completed }}">
-        <span class="help">يُملأ تلقائياً بتاريخ اليوم عند اختيار حالة «منتهية» بدون تاريخ.</span>
-      </div>
-
       <div class="field">
         <label for="mt-cost">التكلفة (Cost)</label>
         <input id="mt-cost" type="number" name="cost" min="0" step="0.01" value="{{ v_cost }}" placeholder="0.00">
@@ -114,22 +271,64 @@
         <label for="mt-vendor">الورشة / المقاول / المورد</label>
         <input id="mt-vendor" type="text" name="vendor" value="{{ v_vendor }}" placeholder="مثال: ورشة اليارد / مقاول خارجي">
       </div>
-      <div class="field">
-        <label for="mt-parts">قطع الغيار المستخدمة</label>
-        <input id="mt-parts" type="text" name="parts" value="{{ v_parts }}" placeholder="مثال: خرطوم 2 بوصة × 2 / سيل كيت">
-      </div>
-
-      <div class="field field-full">
-        <label for="mt-notes">ملاحظات إضافية</label>
-        <textarea id="mt-notes" name="notes" placeholder="أي ملاحظات متابعة">{{ v_notes }}</textarea>
-      </div>
     </div>
 
     <div class="form-actions">
-      <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if mode == 'edit' else 'تسجيل أمر الصيانة' }}</button>
+      <button class="btn btn-primary" type="submit" name="after_save" value="save">{{ 'حفظ التعديلات' if mode == 'edit' else 'تسجيل أمر الصيانة' }}</button>
+      <button class="btn btn-primary" type="submit" name="after_save" value="print">🖨️ {{ 'حفظ وطباعة النموذج' if mode == 'edit' else 'تسجيل وطباعة النموذج' }}</button>
       <a class="btn btn-ghost" href="{{ url_for('equipment_detail', eq_id=eq.id) if eq else url_for('maintenance_list') }}">إلغاء</a>
     </div>
   </section>
 </form>
 
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var form = document.getElementById('maintForm');
+  if (!form) return;
+
+  // New maintenance: prefill the official sheet fields from the selected equipment
+  // (only while the user has not typed something different).
+  var sel = document.getElementById('mt-eq');
+  if (sel) {
+    var fields = {
+      unit_name: document.getElementById('q-unit-name'),
+      unit_no: document.getElementById('q-unit-no'),
+      location: document.getElementById('q-location')
+    };
+    var last = {
+      unit_name: fields.unit_name ? fields.unit_name.value : '',
+      unit_no: fields.unit_no ? fields.unit_no.value : '',
+      location: fields.location ? fields.location.value : ''
+    };
+    sel.addEventListener('change', function () {
+      var o = sel.options[sel.selectedIndex];
+      if (!o) return;
+      var map = {
+        unit_name: o.getAttribute('data-category') || '',
+        unit_no: o.getAttribute('data-serial') || '',
+        location: o.getAttribute('data-location') || ''
+      };
+      Object.keys(map).forEach(function (k) {
+        var f = fields[k];
+        if (!f) return;
+        if (!f.value.trim() || f.value === last[k]) f.value = map[k];
+        last[k] = map[k];
+      });
+    });
+  }
+
+  // Acceptance is optional: clicking the selected choice again clears it.
+  form.querySelectorAll('input[type="radio"][name="acceptance"]').forEach(function (radio) {
+    radio.addEventListener('mousedown', function () { radio.dataset.wasChecked = radio.checked ? '1' : ''; });
+    radio.addEventListener('click', function () {
+      if (radio.dataset.wasChecked === '1') { radio.checked = false; }
+      radio.dataset.wasChecked = '';
+    });
+  });
+  // Double-submit protection is already handled globally in static/js/app.js.
+})();
+</script>
 {% endblock %}

@@ -48,6 +48,8 @@
 <div class="list-head">
   <div class="count">عدد النتائج: <b>{{ pg.total }}</b> أمر صيانة</div>
   <div class="form-row">
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_print_blank') }}" target="_blank" rel="noopener">📄 نموذج QHSEF 074 فارغ</a>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('static', filename='forms/QHSEF-074-Maintenance-Request-Report.doc') }}" download>⬇ نموذج Word</a>
     <a class="btn btn-sm btn-ghost" href="{{ url_for('export_maintenance') }}">⬇ تصدير الصيانات Excel</a>
     <a class="btn btn-sm btn-primary" href="{{ url_for('maintenance_new') }}">＋ صيانة جديدة</a>
   </div>
@@ -101,6 +103,7 @@
         <td class="nowrap sub">{{ r.reported_at or '—' }}</td>
         <td class="nowrap">{{ r.cost|money }}</td>
         <td class="actions">
+          <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_print', mid=r.id) }}" target="_blank" rel="noopener" title="طباعة نموذج QHSEF 074">🖨️ طباعة</a>
           <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_edit', mid=r.id) }}">تعديل</a>
         </td>
       </tr>

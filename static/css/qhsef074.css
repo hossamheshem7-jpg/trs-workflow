@@ -1,0 +1,471 @@
+/* ==========================================================================
+   QHSEF 074 — Maintenance Request / Report (official SAKNAFTA form layout)
+   Shared by the maintenance entry page (templates/maintenance_form.html)
+   and the printable sheet (templates/maintenance_print.html).
+   All positions are derived from the original A4 form (210 × 297 mm).
+   ========================================================================== */
+
+.q074-sheet,
+.q074-table,
+.q074-foot {
+  --q-ink: #000;
+  --q-border: 0.35mm solid #000;
+  --q-font: Calibri, Carlito, "Segoe UI", Tahoma, Arial, sans-serif;
+  --q-serif: "Times New Roman", "Liberation Serif", Times, serif;
+}
+
+/* --------------------------------------------------------------------------
+   Printable sheet
+   -------------------------------------------------------------------------- */
+.q074-sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 30.3mm 14.8mm 8mm;
+  background: #fff;
+  color: var(--q-ink);
+  font-family: var(--q-font);
+  font-size: 12pt;
+  line-height: 1.05;
+  text-align: left;
+  direction: ltr;
+  box-shadow: 0 10px 40px -12px rgba(15, 23, 42, .35);
+}
+.q074-sheet *,
+.q074-sheet *::before,
+.q074-sheet *::after { box-sizing: border-box; }
+
+/* Header: logo cell + title cell */
+.q074-head {
+  position: absolute;
+  top: 10.1mm;
+  left: 10.7mm;
+  width: 188.5mm;
+  height: 15.1mm;
+  display: flex;
+  border: var(--q-border);
+  background: #fff;
+}
+.q074-head-logo {
+  flex: 0 0 54.2mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-right: var(--q-border);
+  padding: 1.5mm;
+}
+.q074-head-logo img {
+  display: block;
+  max-width: 39.4mm;
+  max-height: 10.3mm;
+  width: auto;
+  height: auto;
+}
+.q074-head-title {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--q-serif);
+  font-weight: 700;
+  font-size: 12pt;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Main table: 12-column grid exactly like the original DOCX grid */
+.q074-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: var(--q-font);
+  font-size: 12pt;
+  line-height: 1.05;
+  color: var(--q-ink);
+}
+.q074-table td {
+  border: var(--q-border);
+  padding: 0.4mm 1.5mm;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.q074-table td.q-top {
+  vertical-align: bottom;
+  padding: 0 1.5mm 0.7mm;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.q074-table td.q-top.q-val,
+.q074-table td.q-val {
+  font-size: 11.5pt;
+}
+.q074-table td.q-center { text-align: center; vertical-align: middle; }
+.q074-table td.q-mid { vertical-align: middle; }
+.q074-table td.q-bold { font-weight: 700; }
+.q074-table td.q-u,
+.q074-u { text-decoration: underline; text-underline-offset: 0.9mm; text-decoration-thickness: 0.22mm; }
+
+/* Row heights (mm) from the original form */
+.q074-print .q-r-top { height: 5.8mm; }
+.q074-print .q-r-type { height: 6.1mm; }
+.q074-print .q-r-title { height: 6.3mm; }
+.q074-print .q-r-acc { height: 5.4mm; }
+.q074-print .q-r-ncr { height: 5.7mm; }
+.q074-table td.q-r-ncr { vertical-align: middle; }
+
+/* Multi-line boxes */
+.q074-table td.q-box {
+  padding: 0.8mm 1.5mm 0.8mm;
+  vertical-align: top;
+}
+.q074-fill {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.q074-box-title {
+  font-weight: 700;
+  font-size: 12pt;
+  text-align: center;
+  line-height: 1.05;
+  margin-bottom: 0.4mm;
+}
+td.q-defect .q074-fill { min-height: 41mm; }
+td.q-tech .q074-fill { min-height: 120.5mm; }
+td.q-comments .q074-fill { min-height: 24.7mm; }
+
+/* Defect description writing area */
+.q074-defect-body {
+  flex: 1 1 auto;
+  white-space: pre-wrap;
+  font-size: 11pt;
+  line-height: 1.2;
+  padding: 0.6mm 0 1mm;
+}
+
+/* Technical report labels and writing areas */
+.q074-lab {
+  font-weight: 700;
+  font-size: 12pt;
+  line-height: 1.05;
+  margin: 0;
+  white-space: nowrap;
+}
+.q074-area {
+  white-space: pre-wrap;
+  font-size: 10.5pt;
+  line-height: 1.15;
+  padding: 0.2mm 0 0.6mm;
+}
+.q074-area-insp { min-height: 21mm; }
+.q074-area-work { min-height: 37mm; }
+.q074-area-parts { min-height: 15mm; }
+.q074-area-mat { min-height: 16mm; }
+.q074-area-comments {
+  flex: 1 1 auto;
+  font-size: 11pt;
+  line-height: 1.2;
+}
+
+/* Left / right inline pairs (signatures, dates) */
+.q074-pair {
+  display: flex;
+  align-items: baseline;
+  margin-top: auto;
+  font-size: 11.5pt;
+  line-height: 1.1;
+}
+.q074-pair > div { flex: 0 0 50%; padding-right: 2mm; white-space: nowrap; overflow: hidden; }
+.q074-pair b { font-weight: 700; font-size: 12pt; }
+.q074-pair .q074-pair-val { font-weight: 400; }
+
+/* Type of maintenance / acceptance ticks */
+.q074-tick {
+  display: inline-block;
+  font-weight: 700;
+  font-size: 14pt;
+  line-height: 1;
+}
+.q074-acc-label { display: inline-block; font-size: 12pt; }
+.q074-tick-slot { display: inline-block; width: 8mm; padding-left: 2.2mm; font-weight: 700; font-size: 14pt; line-height: 1; text-align: left; }
+
+/* NCR sentence */
+td.q-ncr-cell {
+  vertical-align: middle;
+  font-weight: 700;
+  font-size: 11.5pt;
+  white-space: normal;
+  padding: 0.3mm 1.5mm;
+}
+.q074-ncr-val {
+  display: inline-block;
+  min-width: 28mm;
+  border-bottom: 0.25mm solid #000;
+  text-align: center;
+  font-weight: 400;
+  line-height: 1.05;
+}
+
+/* Footer info strip */
+.q074-foot {
+  width: 173.5mm;
+  height: 5mm;
+  margin: 12.5mm 0 0 3.5mm;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: var(--q-serif);
+  font-size: 9pt;
+  line-height: 1;
+  color: var(--q-ink);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.q074-foot td {
+  border: var(--q-border);
+  padding: 0 0.6mm;
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.q074-foot td.q-grey { background: #d9d9d9; }
+.q074-foot sup { font-size: 6pt; line-height: 0; }
+
+/* --------------------------------------------------------------------------
+   Screen chrome for the print page (hidden when printing)
+   -------------------------------------------------------------------------- */
+.q074-screen {
+  min-height: 100vh;
+  background: #e5e7eb;
+  padding: 18px 12px 40px;
+  direction: rtl;
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+}
+.q074-toolbar {
+  max-width: 1040px;
+  margin: 0 auto 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 12px 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 8px 24px -14px rgba(15, 23, 42, .25);
+}
+.q074-toolbar .q-tb-info { flex: 1 1 260px; min-width: 200px; }
+.q074-toolbar .q-tb-info strong { display: block; color: #0f172a; font-size: 15px; }
+.q074-toolbar .q-tb-info span { display: block; color: #64748b; font-size: 12.5px; margin-top: 2px; }
+.q074-toolbar .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background .12s, border-color .12s, box-shadow .12s;
+}
+.q074-toolbar .btn:hover { background: #f1f5f9; border-color: #94a3b8; }
+.q074-toolbar .btn:focus-visible { outline: 3px solid rgba(14, 116, 144, .35); outline-offset: 1px; }
+.q074-toolbar .btn-primary { background: #0e7490; border-color: #0e7490; color: #fff; }
+.q074-toolbar .btn-primary:hover { background: #155e75; border-color: #155e75; }
+.q074-toolbar .q-hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.q-sheet-wrap { overflow-x: auto; padding-bottom: 10px; }
+
+/* --------------------------------------------------------------------------
+   On-screen entry form (same table, editable cells)
+   -------------------------------------------------------------------------- */
+.q074-edit-wrap { overflow-x: auto; }
+.q074-edit {
+  min-width: 780px;
+  font-size: 11.5pt;
+}
+.q074-edit td {
+  padding: 1mm 1.4mm;
+  vertical-align: middle;
+}
+.q074-edit td.q-label {
+  font-size: 11.5pt;
+  line-height: 1.15;
+  background: #f8fafc;
+  color: #0f172a;
+}
+.q074-edit td.q-box { vertical-align: top; background: #fff; }
+.q074-edit td.q-box > .q074-fill { min-height: 0; height: auto; }
+.q074-edit .q074-box-title { font-size: 12pt; margin-bottom: 1.2mm; color: #0f172a; }
+.q074-edit .q074-lab { font-size: 11.5pt; margin-top: 1mm; color: #0f172a; }
+
+.q074-edit input[type="text"],
+.q074-edit input[type="number"],
+.q074-edit input[type="date"],
+.q074-edit textarea,
+.q074-edit select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 1.1mm 1.6mm;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #0f172a;
+  font: inherit;
+  font-size: 11pt;
+  line-height: 1.35;
+  box-shadow: none;
+  transition: background .12s, border-color .12s, box-shadow .12s;
+}
+.q074-edit input::placeholder,
+.q074-edit textarea::placeholder { color: #9aa7b8; }
+.q074-edit input:hover,
+.q074-edit textarea:hover { border-color: #cbd5e1; background: #f8fafc; }
+.q074-edit input:focus,
+.q074-edit textarea:focus,
+.q074-edit select:focus {
+  outline: none;
+  border-color: #0e7490;
+  background: #f0f9ff;
+  box-shadow: 0 0 0 3px rgba(14, 116, 144, .15);
+}
+.q074-edit textarea { resize: vertical; overflow: auto; }
+.q074-edit .q074-defect-body textarea { min-height: 25mm; }
+.q074-edit .q074-area-insp textarea { min-height: 15mm; }
+.q074-edit .q074-area-work textarea { min-height: 28mm; }
+.q074-edit .q074-area-parts textarea { min-height: 11mm; }
+.q074-edit .q074-area-mat textarea { min-height: 9mm; }
+.q074-edit .q074-area-comments textarea { min-height: 18mm; }
+.q074-edit .q074-area { min-height: 0; padding: 0; }
+.q074-edit .q074-pair { margin-top: 1mm; gap: 1mm; }
+.q074-edit .q074-pair > div { flex: 1 1 50%; padding: 0; white-space: normal; overflow: visible; }
+.q074-edit .q074-pair b { display: block; font-size: 11.5pt; margin-bottom: 0.4mm; }
+.q074-edit .q074-pair .q074-area { padding: 0; }
+
+/* Type of Maintenance radios inside the narrow grid cells */
+.q074-edit .q-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1mm;
+  min-height: 9mm;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.q074-edit .q-choice input[type="radio"] {
+  width: 4.6mm;
+  height: 4.6mm;
+  margin: 0;
+  accent-color: #0e7490;
+  cursor: pointer;
+}
+.q074-edit td.q-checkcell { padding: 0; text-align: center; vertical-align: middle; }
+.q074-edit td.q-checkcell label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 9.5mm;
+  cursor: pointer;
+}
+.q074-edit td.q-checkcell input[type="radio"] {
+  width: 4.8mm;
+  height: 4.8mm;
+  margin: 0;
+  accent-color: #0e7490;
+  cursor: pointer;
+}
+.q074-edit td.q-acc-cell { padding: 0; text-align: center; vertical-align: middle; }
+.q074-edit td.q-acc-cell label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.8mm;
+  width: 100%;
+  min-height: 9.5mm;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.q074-edit td.q-acc-cell input[type="radio"] {
+  width: 4.6mm;
+  height: 4.6mm;
+  margin: 0;
+  accent-color: #0e7490;
+  cursor: pointer;
+}
+.q074-edit .q-ncr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 1mm; line-height: 1.5; }
+.q074-edit .q-ncr-line input { width: 34mm; flex: 0 0 34mm; border-bottom: 1px solid #94a3b8; border-radius: 0; }
+.q074-edit td.q-ncr-cell { white-space: normal; font-weight: 700; font-size: 11pt; }
+
+/* Small legend for the editable form */
+.q074-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 10px;
+  padding: 10px 14px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 12px;
+  color: #0c4a6e;
+  font-size: 12.5px;
+}
+.q074-legend b { color: #0e7490; }
+
+/* --------------------------------------------------------------------------
+   Print
+   -------------------------------------------------------------------------- */
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  .no-print,
+  .q074-screen > .q074-toolbar,
+  .sidebar,
+  .topbar,
+  .footer { display: none !important; }
+
+  html, body {
+    background: #fff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .q074-screen {
+    background: #fff !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+  }
+  .q-sheet-wrap { overflow: visible !important; padding: 0 !important; }
+
+  .q074-sheet {
+    margin: 0 !important;
+    box-shadow: none !important;
+    page-break-after: avoid;
+    break-after: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .q074-head,
+  .q074-foot,
+  .q074-table td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .q074-table tr { page-break-inside: avoid; break-inside: avoid; }
+}

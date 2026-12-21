@@ -222,8 +222,11 @@
 
 <section class="card">
   <div class="card-head">
-    <h2>🛠️ سجل الصيانات ({{ maints|length }})</h2>
-    <a class="btn btn-sm btn-primary" href="{{ url_for('maintenance_new', equipment_id=eq.id) }}">＋ تسجيل صيانة</a>
+    <h2>🛠️ سجل الصيانات ({{ maints|length }}) — نموذج QHSEF 074</h2>
+    <div class="form-row">
+      <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_print_blank') }}" target="_blank" rel="noopener">📄 نموذج فارغ</a>
+      <a class="btn btn-sm btn-primary" href="{{ url_for('maintenance_new', equipment_id=eq.id) }}">＋ تسجيل صيانة</a>
+    </div>
   </div>
   {% if maints %}
   <div class="table-wrap">
@@ -256,7 +259,10 @@
               <noscript><button class="btn btn-sm btn-ghost" type="submit">حفظ</button></noscript>
             </form>
           </td>
-          <td class="actions"><a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_edit', mid=m.id) }}">تعديل</a></td>
+          <td class="actions">
+            <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_print', mid=m.id) }}" target="_blank" rel="noopener" title="طباعة نموذج QHSEF 074">🖨️</a>
+            <a class="btn btn-sm btn-ghost" href="{{ url_for('maintenance_edit', mid=m.id) }}">تعديل</a>
+          </td>
         </tr>
         {% endfor %}
       </tbody>

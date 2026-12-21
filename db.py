@@ -86,6 +86,29 @@ PRIORITY_CLASSES = {
     "high": "warn",
     "urgent": "danger",
 }
+ACCEPTANCE_LABELS = {
+    "accepted": "Accepted",
+    "not_accepted": "Not Accepted",
+}
+# QHSEF 074 form fields added after the original schema; init_db() adds any
+# missing ones to existing databases with ALTER TABLE.
+MAINTENANCE_FORM_COLUMNS = [
+    ("charge_to", "TEXT"),
+    ("unit_name", "TEXT"),
+    ("unit_no", "TEXT"),
+    ("hours_km", "TEXT"),
+    ("location_text", "TEXT"),
+    ("ordered_by", "TEXT"),
+    ("approved_by", "TEXT"),
+    ("inspection_result", "TEXT"),
+    ("work_done", "TEXT"),
+    ("material_req", "TEXT"),
+    ("work_completed_by", "TEXT"),
+    ("acceptance", "TEXT"),
+    ("ncr_no", "TEXT"),
+    ("checked_by", "TEXT"),
+    ("check_date", "TEXT"),
+]
 ROLE_LABELS = {
     "admin": "مدير العمليات والصيانة",
     "yard_manager": "مدير يارد",
@@ -195,6 +218,21 @@ CREATE TABLE IF NOT EXISTS maintenance (
     parts TEXT,
     vendor TEXT,
     notes TEXT,
+    charge_to TEXT,
+    unit_name TEXT,
+    unit_no TEXT,
+    hours_km TEXT,
+    location_text TEXT,
+    ordered_by TEXT,
+    approved_by TEXT,
+    inspection_result TEXT,
+    work_done TEXT,
+    material_req TEXT,
+    work_completed_by TEXT,
+    acceptance TEXT,
+    ncr_no TEXT,
+    checked_by TEXT,
+    check_date TEXT,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT,
     updated_at TEXT
@@ -301,6 +339,15 @@ def set_setting(conn, key, value):
     )
 
 
+def migrate_db(conn):
+    """Additive, idempotent migrations for databases created by older versions."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(maintenance)")}
+    for name, decl in MAINTENANCE_FORM_COLUMNS:
+        if name not in cols:
+            conn.execute(f"ALTER TABLE maintenance ADD COLUMN {name} {decl}")
+    conn.commit()
+
+
 def new_link_code():
     return f"{secrets.randbelow(1000000):06d}"
 
@@ -314,6 +361,7 @@ def init_db():
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        migrate_db(conn)
 
         # settings
         if get_setting(conn, "org_name") is None:

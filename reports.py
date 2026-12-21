@@ -8,6 +8,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from db import (
+    ACCEPTANCE_LABELS,
     MSTATUS_LABELS,
     MTYPE_LABELS,
     PRIORITY_LABELS,
@@ -270,12 +271,21 @@ def export_full(yard_id=None):
              MTYPE_LABELS.get(m["mtype"], m["mtype"]), m["title"], MSTATUS_LABELS.get(m["status"], m["status"]),
              PRIORITY_LABELS.get(m["priority"], m["priority"]), m["reported_at"] or "", m["started_at"] or "",
              m["completed_at"] or "", m["cost"] or 0, m["parts"] or "", m["vendor"] or "", m["notes"] or "",
-             m["created_by_name"] or "", m["created_at"] or ""]
+             m["created_by_name"] or "", m["created_at"] or "",
+             m["charge_to"] or "", m["unit_name"] or "", m["unit_no"] or "", m["hours_km"] or "",
+             m["location_text"] or "", m["ordered_by"] or "", m["approved_by"] or "",
+             m["inspection_result"] or "", m["work_done"] or "", m["material_req"] or "",
+             m["work_completed_by"] or "", ACCEPTANCE_LABELS.get(m["acceptance"], m["acceptance"] or ""),
+             m["ncr_no"] or "", m["checked_by"] or "", m["check_date"] or ""]
             for m in maint
         ]
         _add_sheet(wb, "الصيانات", ["#", "رقم المعدة", "التصنيف", "اليارد", "الموقع", "النوع", "العنوان", "الحالة",
                                      "الأولوية", "تاريخ البلاغ", "البدء", "الانتهاء", "التكلفة", "قطع الغيار",
-                                     "الورشة/المقاول", "ملاحظات", "أنشأها", "تاريخ الإنشاء"], rows)
+                                     "الورشة/المقاول", "ملاحظات", "أنشأها", "تاريخ الإنشاء",
+                                     "Charge To", "Unit Name", "Unit No.", "Hours / Km", "Locations", "Ordered By",
+                                     "Approved By", "Inspection Result", "Description of Work Completed",
+                                     "Material Requisition No & date", "Work Completed By", "Repair Acceptance",
+                                     "NCR No.", "Work Checked By", "Check Date"], rows)
 
         # --- Movements
         movs = conn.execute(

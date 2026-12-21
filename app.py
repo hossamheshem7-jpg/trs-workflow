@@ -779,11 +779,59 @@ def create_app():
         sql += " ORDER BY COALESCE(c.sort_order, 999), e.serial_no"
         return conn.execute(sql, params).fetchall()
 
+    # Fields of the QHSEF 074 Maintenance Request / Report form (plus the
+    # internal tracking fields that existed before it).
+    MAINT_FORM_FIELDS = (
+        "mtype", "title", "description", "status", "priority", "reported_at", "started_at", "completed_at",
+        "cost", "parts", "vendor", "notes",
+        "charge_to", "unit_name", "unit_no", "hours_km", "location_text", "ordered_by", "approved_by",
+        "inspection_result", "work_done", "material_req", "work_completed_by", "acceptance", "ncr_no",
+        "checked_by", "check_date",
+    )
+    SHEET_KEYS = (
+        "charge_to", "date", "unit_name", "unit_no", "hours_km", "locations", "mtype", "defect",
+        "ordered_by", "approved_by", "inspection_result", "work_done", "parts", "material_req",
+        "work_completed_by", "work_completed_date", "acceptance", "comments", "ncr_no",
+        "checked_by", "check_date",
+    )
+    MAINT_SELECT = """
+        SELECT m.*, e.serial_no, e.description AS eq_description, e.size AS eq_size,
+               c.name AS category_name, cs.code AS cur_site_code, cs.name AS cur_site_name,
+               cy.id AS cur_yard_id, cy.name AS cur_yard_name,
+               s.code AS site_code, s.name AS site_name, y.name AS yard_name,
+               u.full_name AS created_by_name
+        FROM maintenance m JOIN equipment e ON e.id = m.equipment_id
+        LEFT JOIN categories c ON c.id = e.category_id
+        LEFT JOIN sites cs ON cs.id = e.current_site_id
+        LEFT JOIN yards cy ON cy.id = cs.yard_id
+        LEFT JOIN sites s ON s.id = m.site_id
+        LEFT JOIN yards y ON y.id = s.yard_id
+        LEFT JOIN users u ON u.id = m.created_by
+    """
+
     def maintenance_form_data(form):
+        description = clean_multiline(form.get("description"))
+        title = clean_text(form.get("title"))
+        if not title:
+            # Internal short title is optional now: derive it from the defect description.
+            first = next((ln.strip() for ln in (description or "").splitlines() if ln.strip()), "")
+            title = first[:120] if first else "صيانة"
+        acceptance = form.get("acceptance") if form.get("acceptance") in D.ACCEPTANCE_LABELS else None
+        # The official sheet only has Preventive / Corrective. Legacy types
+        # (major / inspection, e.g. created by the Telegram bot) are kept unless
+        # the user explicitly picks one of the two form options.
+        posted_mtype = form.get("mtype")
+        legacy_mtype = form.get("mtype_legacy")
+        if posted_mtype in ("preventive", "corrective"):
+            mtype = posted_mtype
+        elif legacy_mtype in D.MTYPE_LABELS and legacy_mtype not in ("preventive", "corrective"):
+            mtype = legacy_mtype
+        else:
+            mtype = "corrective"
         return {
-            "mtype": form.get("mtype") if form.get("mtype") in D.MTYPE_LABELS else "corrective",
-            "title": clean_text(form.get("title")) or "صيانة",
-            "description": clean_multiline(form.get("description")),
+            "mtype": mtype,
+            "title": title,
+            "description": description,
             "status": form.get("status") if form.get("status") in D.MSTATUS_LABELS else "open",
             "priority": form.get("priority") if form.get("priority") in D.PRIORITY_LABELS else "normal",
             "reported_at": valid_date(form.get("reported_at")) or date.today().isoformat(),
@@ -793,7 +841,103 @@ def create_app():
             "parts": clean_multiline(form.get("parts")),
             "vendor": clean_text(form.get("vendor")),
             "notes": clean_multiline(form.get("notes")),
+            "charge_to": clean_text(form.get("charge_to")),
+            "unit_name": clean_text(form.get("unit_name")),
+            "unit_no": clean_text(form.get("unit_no")),
+            "hours_km": clean_text(form.get("hours_km")),
+            "location_text": clean_text(form.get("location_text")),
+            "ordered_by": clean_text(form.get("ordered_by")),
+            "approved_by": clean_text(form.get("approved_by")),
+            "inspection_result": clean_multiline(form.get("inspection_result")),
+            "work_done": clean_multiline(form.get("work_done")),
+            "material_req": clean_text(form.get("material_req")),
+            "work_completed_by": clean_text(form.get("work_completed_by")),
+            "acceptance": acceptance,
+            "ncr_no": clean_text(form.get("ncr_no")),
+            "checked_by": clean_text(form.get("checked_by")),
+            "check_date": valid_date(form.get("check_date")),
         }
+
+    def maintenance_sheet(m):
+        """Normalised values of one record for the QHSEF 074 sheet (old records get sensible fallbacks)."""
+        empty = {k: "" for k in SHEET_KEYS}
+        empty.update({"id": "", "title": "", "description": "", "accepted": False, "not_accepted": False,
+                      "preventive": False, "corrective": True, "form_preventive": False,
+                      "form_corrective": True, "mtype_legacy": "", "mtype": "corrective"})
+        if m is None:
+            return empty
+
+        def g(k):
+            try:
+                v = m[k]
+            except (KeyError, IndexError, TypeError):
+                v = None
+            return "" if v is None else str(v)
+
+        loc = g("location_text")
+        if not loc:
+            site = g("site_code") or g("cur_site_code")
+            yard = g("yard_name") or g("cur_yard_name")
+            loc = " / ".join(x for x in (yard, site) if x)
+        title = g("title")
+        defect = g("description") or ("" if title in ("", "صيانة") else title)
+        mtype = g("mtype") or "corrective"
+        acceptance = g("acceptance")
+        sheet = {
+            "id": g("id"),
+            "title": title,
+            "description": g("description"),
+            "charge_to": g("charge_to"),
+            "date": g("reported_at"),
+            "unit_name": g("unit_name") or g("category_name"),
+            "unit_no": g("unit_no") or g("serial_no"),
+            "hours_km": g("hours_km"),
+            "locations": loc,
+            "mtype": mtype,
+            # Printed ticks: map legacy types onto the two official options
+            # (major → corrective, inspection → preventive).
+            "preventive": mtype in ("preventive", "inspection"),
+            "corrective": mtype in ("corrective", "major"),
+            # Entry form radios only tick exact values so legacy types are not converted silently.
+            "form_preventive": mtype == "preventive",
+            "form_corrective": mtype == "corrective",
+            "mtype_legacy": mtype if mtype not in ("preventive", "corrective") else "",
+            "defect": defect,
+            "ordered_by": g("ordered_by"),
+            "approved_by": g("approved_by"),
+            "inspection_result": g("inspection_result"),
+            "work_done": g("work_done"),
+            "parts": g("parts"),
+            "material_req": g("material_req"),
+            "work_completed_by": g("work_completed_by"),
+            "work_completed_date": g("completed_at"),
+            "acceptance": acceptance,
+            "accepted": acceptance == "accepted",
+            "not_accepted": acceptance == "not_accepted",
+            "comments": g("notes"),
+            "ncr_no": g("ncr_no"),
+            "checked_by": g("checked_by"),
+            "check_date": g("check_date"),
+        }
+        return sheet
+
+    def blank_form_values(eq):
+        """QHSEF 074 values for a new record, prefilled from the selected equipment."""
+        sheet = maintenance_sheet(None)
+        sheet["date"] = date.today().isoformat()
+        if eq is not None:
+            try:
+                keys = eq.keys()
+            except AttributeError:
+                keys = ()
+
+            def g(k):
+                return (eq[k] if k in keys and eq[k] else "")
+
+            sheet["unit_name"] = g("category_name")
+            sheet["unit_no"] = g("serial_no")
+            sheet["locations"] = " / ".join(x for x in (g("yard_name"), g("site_code")) if x) or g("site_name")
+        return sheet
 
     @app.route("/maintenance/new", methods=["GET", "POST"])
     @login_required
@@ -812,39 +956,34 @@ def create_app():
             if data["status"] == "done" and not data["completed_at"]:
                 data["completed_at"] = date.today().isoformat()
             now = D.now_str()
+            cols = ["equipment_id", "site_id", "created_by", "created_at", "updated_at"] + list(MAINT_FORM_FIELDS)
+            vals = [eq_id, eq["current_site_id"], user["id"], now, now] + [data[k] for k in MAINT_FORM_FIELDS]
             cur = conn.execute(
-                """INSERT INTO maintenance(equipment_id, site_id, mtype, title, description, status, priority,
-                       reported_at, started_at, completed_at, cost, parts, vendor, notes, created_by, created_at, updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    eq_id, eq["current_site_id"], data["mtype"], data["title"], data["description"], data["status"],
-                    data["priority"], data["reported_at"], data["started_at"], data["completed_at"], data["cost"],
-                    data["parts"], data["vendor"], data["notes"], user["id"], now, now,
-                ),
+                f"INSERT INTO maintenance({', '.join(cols)}) VALUES({', '.join('?' for _ in cols)})",
+                vals,
             )
+            new_id = cur.lastrowid
             sync_equipment_status(conn, eq_id)
             conn.commit()
             notify_text(
-                f"🛠️ <b>صيانة جديدة #{cur.lastrowid}</b>\n<code>{esc(eq['serial_no'])}</code> — {esc(eq['category_name'] or '')}\n"
+                f"🛠️ <b>صيانة جديدة #{new_id}</b>\n<code>{esc(eq['serial_no'])}</code> — {esc(eq['category_name'] or '')}\n"
                 f"{esc(D.MTYPE_LABELS.get(data['mtype'], data['mtype']))} — {esc(data['title'])}\nبواسطة: {esc(user['full_name'])}",
                 yard_id=eq["yard_id"],
             )
             flash("تم تسجيل أمر الصيانة.", "success")
+            if request.form.get("after_save") == "print":
+                return redirect(url_for("maintenance_print", mid=new_id, auto=1))
             return redirect(url_for("equipment_detail", eq_id=eq_id))
         eq_options = scoped_equipment_options(conn, user)
-        preset = conn.execute(
-            "SELECT e.*, c.name AS category_name FROM equipment e LEFT JOIN categories c ON c.id = e.category_id WHERE e.id = ?",
-            (to_int(request.args.get("equipment_id")),),
-        ).fetchone()
-        record = None
-        if preset:
-            record = {
-                "mtype": "corrective", "priority": "normal", "status": "open",
-                "reported_at": date.today().isoformat(),
-            }
+        preset = None
+        preset_id = to_int(request.args.get("equipment_id"))
+        if preset_id:
+            cand = get_equipment(preset_id)
+            if cand and can_access_equipment(user, cand):
+                preset = cand
         return render_template(
-            "maintenance_form.html", mode="new", eq_options=eq_options, preset=preset, record=record,
-            eq=preset,
+            "maintenance_form.html", mode="new", eq_options=eq_options, preset=preset, record=None,
+            eq=preset, sheet=blank_form_values(preset),
         )
 
     @app.route("/maintenance/<int:mid>/edit", methods=["GET", "POST"])
@@ -852,32 +991,20 @@ def create_app():
     def maintenance_edit(mid):
         conn = db()
         user = g.user
-        m = conn.execute(
-            """SELECT m.*, e.serial_no, e.current_site_id, e.status AS eq_status, e.category_id,
-                      s.code AS site_code, y.name AS yard_name, s.yard_id AS yard_id
-               FROM maintenance m JOIN equipment e ON e.id = m.equipment_id
-               LEFT JOIN sites s ON s.id = e.current_site_id
-               LEFT JOIN yards y ON y.id = s.yard_id WHERE m.id = ?""",
-            (mid,),
-        ).fetchone()
+        m = conn.execute(MAINT_SELECT + " WHERE m.id = ?", (mid,)).fetchone()
         if not m:
             abort(404)
-        if user["role"] != "admin" and (m["yard_id"] != user["yard_id"]):
+        if user["role"] != "admin" and (m["cur_yard_id"] != user["yard_id"]):
             abort(403)
         if request.method == "POST":
             data = maintenance_form_data(request.form)
             if data["status"] == "done" and not data["completed_at"]:
                 data["completed_at"] = date.today().isoformat()
             old_status = m["status"]
+            sets = ", ".join(f"{k} = ?" for k in MAINT_FORM_FIELDS)
             conn.execute(
-                """UPDATE maintenance SET mtype = ?, title = ?, description = ?, status = ?, priority = ?,
-                       reported_at = ?, started_at = ?, completed_at = ?, cost = ?, parts = ?, vendor = ?, notes = ?, updated_at = ?
-                   WHERE id = ?""",
-                (
-                    data["mtype"], data["title"], data["description"], data["status"], data["priority"],
-                    data["reported_at"], data["started_at"], data["completed_at"], data["cost"], data["parts"],
-                    data["vendor"], data["notes"], D.now_str(), mid,
-                ),
+                f"UPDATE maintenance SET {sets}, updated_at = ? WHERE id = ?",
+                [data[k] for k in MAINT_FORM_FIELDS] + [D.now_str(), mid],
             )
             sync_equipment_status(conn, m["equipment_id"])
             conn.commit()
@@ -886,15 +1013,41 @@ def create_app():
                     f"🔄 <b>تحديث صيانة #{mid}</b>\n<code>{esc(m['serial_no'])}</code>: "
                     f"{esc(D.MSTATUS_LABELS.get(old_status, old_status))} → {esc(D.MSTATUS_LABELS.get(data['status'], data['status']))}\n"
                     f"{esc(data['title'])}\nبواسطة: {esc(user['full_name'])}",
-                    yard_id=m["yard_id"],
+                    yard_id=m["cur_yard_id"],
                 )
             flash("تم تحديث أمر الصيانة.", "success")
+            if request.form.get("after_save") == "print":
+                return redirect(url_for("maintenance_print", mid=mid, auto=1))
             return redirect(url_for("equipment_detail", eq_id=m["equipment_id"]))
-        eq = conn.execute(
-            "SELECT e.*, c.name AS category_name FROM equipment e LEFT JOIN categories c ON c.id = e.category_id WHERE e.id = ?",
-            (m["equipment_id"],),
-        ).fetchone()
-        return render_template("maintenance_form.html", mode="edit", record=m, eq=eq, eq_options=None, preset=None)
+        eq = get_equipment(m["equipment_id"])
+        sheet = maintenance_sheet(m)
+        # Older records have no form fields stored yet: show the equipment defaults so they can be completed.
+        base = blank_form_values(eq)
+        for k in ("unit_name", "unit_no", "locations"):
+            if not sheet.get(k):
+                sheet[k] = base[k]
+        return render_template("maintenance_form.html", mode="edit", record=m, eq=eq, eq_options=None, preset=None, sheet=sheet)
+
+    @app.route("/maintenance/print-blank")
+    @login_required
+    def maintenance_print_blank():
+        return render_template(
+            "maintenance_print.html", record=None, sheet=maintenance_sheet(None), auto_print=False,
+        )
+
+    @app.route("/maintenance/<int:mid>/print")
+    @login_required
+    def maintenance_print(mid):
+        conn = db()
+        m = conn.execute(MAINT_SELECT + " WHERE m.id = ?", (mid,)).fetchone()
+        if not m:
+            abort(404)
+        if g.user["role"] != "admin" and m["cur_yard_id"] != g.user["yard_id"]:
+            abort(403)
+        return render_template(
+            "maintenance_print.html", record=m, sheet=maintenance_sheet(m),
+            auto_print=request.args.get("auto") == "1",
+        )
 
     @app.route("/maintenance/<int:mid>/status", methods=["POST"])
     @login_required
@@ -1455,13 +1608,22 @@ def create_app():
             ([yscope] if yscope is not None else []),
         ).fetchall()
         headers = ["#", "رقم المعدة", "التصنيف", "اليارد", "الموقع", "النوع", "العنوان", "الحالة", "الأولوية",
-                   "تاريخ البلاغ", "البدء", "الانتهاء", "التكلفة", "قطع الغيار", "الورشة/المقاول", "ملاحظات", "أنشأها", "تاريخ الإنشاء"]
+                   "تاريخ البلاغ", "البدء", "الانتهاء", "التكلفة", "قطع الغيار", "الورشة/المقاول", "ملاحظات", "أنشأها", "تاريخ الإنشاء",
+                   "Charge To", "Unit Name", "Unit No.", "Hours / Km", "Locations", "Ordered By", "Approved By",
+                   "Inspection Result", "Description of Work Completed", "Material Requisition No & date",
+                   "Work Completed By", "Repair Acceptance", "NCR No.", "Work Checked By", "Check Date"]
         out_rows = [
             [m["id"], m["serial_no"], m["category_name"] or "", m["yard_name"] or "", m["site_code"] or "",
              D.MTYPE_LABELS.get(m["mtype"], m["mtype"]), m["title"], D.MSTATUS_LABELS.get(m["status"], m["status"]),
              D.PRIORITY_LABELS.get(m["priority"], m["priority"]), m["reported_at"] or "", m["started_at"] or "",
              m["completed_at"] or "", m["cost"] or 0, m["parts"] or "", m["vendor"] or "", m["notes"] or "",
-             m["created_by_name"] or "", m["created_at"] or ""] for m in rows
+             m["created_by_name"] or "", m["created_at"] or "",
+             m["charge_to"] or "", m["unit_name"] or "", m["unit_no"] or "", m["hours_km"] or "",
+             m["location_text"] or "", m["ordered_by"] or "", m["approved_by"] or "",
+             m["inspection_result"] or "", m["work_done"] or "", m["material_req"] or "",
+             m["work_completed_by"] or "", D.ACCEPTANCE_LABELS.get(m["acceptance"], m["acceptance"] or ""),
+             m["ncr_no"] or "", m["checked_by"] or "", m["check_date"] or ""]
+            for m in rows
         ]
         bio = R.export_table("الصيانات", headers, out_rows)
         return send_file(bio, as_attachment=True, download_name=f"TRS_Maintenance_{date.today().isoformat()}.xlsx",

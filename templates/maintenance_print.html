@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QHSEF 074 — Maintenance Request / Report{% if record %} #{{ record.id }}{% endif %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/qhsef074.css', v='20261221-q074') }}">
+</head>
+<body>
+<div class="q074-screen">
+
+  <div class="q074-toolbar no-print">
+    <div class="q-tb-info">
+      <strong>QHSEF 074 — Maintenance Request / Report</strong>
+      <span>
+        {% if record %}أمر صيانة #{{ record.id }} · {{ record.serial_no }}{% if record.category_name %} — {{ record.category_name }}{% endif %}
+        {% else %}نموذج فارغ جاهز للطباعة{% endif %}
+      </span>
+    </div>
+    <button class="btn btn-primary" type="button" onclick="window.print()">🖨️ طباعة</button>
+    {% if record %}
+    <a class="btn btn-ghost" href="{{ url_for('maintenance_edit', mid=record.id) }}">✏️ تعديل البيانات</a>
+    {% else %}
+    <a class="btn btn-ghost" href="{{ url_for('maintenance_new') }}">＋ تسجيل صيانة</a>
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('maintenance_print_blank') }}">📄 نموذج فارغ</a>
+    <a class="btn btn-ghost" href="{{ url_for('static', filename='forms/QHSEF-074-Maintenance-Request-Report.doc') }}" download>⬇ نموذج Word الأصلي</a>
+    <a class="btn btn-ghost" href="{{ url_for('maintenance_list') }}">↩ قائمة الصيانات</a>
+    <p class="q-hint">عند الطباعة اختر مقاس A4 وهوامش «بدون (None)» وفعّل «رسومات الخلفية» لطباعة الشريط الرمادي أسفل النموذج.</p>
+  </div>
+
+  <div class="q-sheet-wrap">
+    <div class="q074-sheet q074-print" id="q074Sheet">
+
+      <header class="q074-head">
+        <div class="q074-head-logo">
+          <img src="{{ url_for('static', filename='img/qhsef-logo.png') }}" alt="SAKNAFTA">
+        </div>
+        <div class="q074-head-title">
+          <div>QHSEF 074</div>
+          <div>Maintenance Request / Report</div>
+        </div>
+      </header>
+
+      <table class="q074-table">
+        <colgroup>
+          <col style="width:13.89%"><col style="width:6.95%"><col style="width:12.58%">
+          <col style="width:2.66%"><col style="width:2.66%"><col style="width:11.27%">
+          <col style="width:1.39%"><col style="width:9.02%"><col style="width:10.43%">
+          <col style="width:8.33%"><col style="width:12.50%"><col style="width:8.33%">
+        </colgroup>
+        <tbody>
+          <tr class="q-r-top">
+            <td class="q-top q-label">Charge To</td>
+            <td class="q-top q-val" colspan="6">{{ sheet.charge_to }}</td>
+            <td class="q-top q-label" colspan="2">Date</td>
+            <td class="q-top q-val" colspan="3">{{ sheet.date }}</td>
+          </tr>
+          <tr class="q-r-top">
+            <td class="q-top q-label">Unit Name</td>
+            <td class="q-top q-val" colspan="6">{{ sheet.unit_name }}</td>
+            <td class="q-top q-label" colspan="2">Unit No.</td>
+            <td class="q-top q-val" colspan="3">{{ sheet.unit_no }}</td>
+          </tr>
+          <tr class="q-r-top">
+            <td class="q-top q-label">Hours / Km</td>
+            <td class="q-top q-val" colspan="6">{{ sheet.hours_km }}</td>
+            <td class="q-top q-label" colspan="2">Locations</td>
+            <td class="q-top q-val" colspan="3">{{ sheet.locations }}</td>
+          </tr>
+          <tr class="q-r-type">
+            <td class="q-top q-label" colspan="7">Type of Maintenance</td>
+            <td class="q-top q-label" colspan="2">Preventive</td>
+            <td class="q-center q-tick">{{ '✓' if sheet.preventive else '' }}</td>
+            <td class="q-top q-label">Corrective</td>
+            <td class="q-center q-tick">{{ '✓' if sheet.corrective else '' }}</td>
+          </tr>
+
+          <tr>
+            <td class="q-box q-defect" colspan="12">
+              <div class="q074-fill">
+                <div class="q074-box-title">Defect Description</div>
+                <div class="q074-defect-body">{{ sheet.defect }}</div>
+                <div class="q074-pair">
+                  <div><b>Ordered By:</b> <span class="q074-pair-val">{{ sheet.ordered_by }}</span></div>
+                  <div><b>Approved By:</b> <span class="q074-pair-val">{{ sheet.approved_by }}</span></div>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="q-box q-tech" colspan="12">
+              <div class="q074-fill">
+                <div class="q074-box-title">Technical Report</div>
+
+                <div class="q074-lab q074-u">Inspection Result:</div>
+                <div class="q074-area q074-area-insp">{{ sheet.inspection_result }}</div>
+
+                <div class="q074-lab q074-u">Description of Work Completed:</div>
+                <div class="q074-area q074-area-work">{{ sheet.work_done }}</div>
+
+                <div class="q074-lab q074-u">Spare Parts Used:</div>
+                <div class="q074-area q074-area-parts">{{ sheet.parts }}</div>
+
+                <div class="q074-lab">Material Requisition No &amp; date:</div>
+                <div class="q074-area q074-area-mat">{{ sheet.material_req }}</div>
+
+                <div class="q074-pair">
+                  <div><b>Work Completed By:</b> <span class="q074-pair-val">{{ sheet.work_completed_by }}</span></div>
+                  <div><b>Work Completed Date:</b> <span class="q074-pair-val">{{ sheet.work_completed_date }}</span></div>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <tr class="q-r-title">
+            <td class="q-center q-bold" colspan="12">Repair Review &amp; Acceptance</td>
+          </tr>
+          <tr class="q-r-acc">
+            <td class="q-mid q-bold q074-u" colspan="2">Repair Acceptance</td>
+            <td class="q-center" colspan="6">
+              <span class="q074-acc-label">Accepted</span><span class="q074-tick-slot">{{ '✓' if sheet.accepted else '' }}</span>
+            </td>
+            <td class="q-center" colspan="4">
+              <span class="q074-acc-label">Not Accepted</span><span class="q074-tick-slot">{{ '✓' if sheet.not_accepted else '' }}</span>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="q-box q-comments" colspan="12">
+              <div class="q074-fill">
+                <div class="q074-lab q074-u">Comments:</div>
+                <div class="q074-area q074-area-comments">{{ sheet.comments }}</div>
+              </div>
+            </td>
+          </tr>
+
+          <tr class="q-r-ncr">
+            <td class="q-ncr-cell q074-u" colspan="12">If not accepted – Non conformance report must be raised (NCR No. <span class="q074-ncr-val">{{ sheet.ncr_no }}</span>)</td>
+          </tr>
+
+          <tr class="q-r-top">
+            <td class="q-top q-label" colspan="6"><b>Work Checked By:</b> <span class="q074-pair-val">{{ sheet.checked_by }}</span></td>
+            <td class="q-top q-label" colspan="6"><b>Check Date:</b> <span class="q074-pair-val">{{ sheet.check_date }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table class="q074-foot">
+        <colgroup>
+          <col style="width:21.15%"><col style="width:8.53%"><col style="width:13.77%"><col style="width:8.36%">
+          <col style="width:12.45%"><col style="width:16.31%"><col style="width:10.66%"><col style="width:8.77%">
+        </colgroup>
+        <tbody>
+          <tr>
+            <td class="q-grey">QHSE MS. Doc. Info.</td>
+            <td>Level 4</td>
+            <td class="q-grey">Revision No.:</td>
+            <td>5</td>
+            <td class="q-grey">Issue Date:</td>
+            <td>1<sup>st</sup>, Aug 2018</td>
+            <td class="q-grey">Page No.:</td>
+            <td>1 of 1</td>
+          </tr>
+        </tbody>
+      </table>
+
+    </div>
+  </div>
+</div>
+{% if auto_print %}
+<script>
+  window.addEventListener("load", function () {
+    setTimeout(function () { window.print(); }, 400);
+  });
+</script>
+{% endif %}
+</body>
+</html>

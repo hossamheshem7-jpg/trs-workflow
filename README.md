@@ -194,6 +194,28 @@ SKPU 40 متواجده بابو سنان وتم عمل صيانة ليها تغ�
 
 ---
 
+## نموذج الصيانة الرسمي QHSEF 074 — Maintenance Request / Report
+
+كل أمر صيانة يُسجَّل من الموقع (أو يُعدَّل) بيتكتب على نموذج **SAKNAFTA QHSEF 074** الرسمي بنفس تقسيمة الورقة الأصلية (A4):
+
+- **صفحة الإدخال** (`/maintenance/new` و`/maintenance/<id>/edit`): نفس جدول النموذج الرسمي بالحقول:
+  `Charge To` · `Date` · `Unit Name` · `Unit No.` · `Hours / Km` · `Locations` · `Type of Maintenance` (Preventive / Corrective) · `Defect Description` · `Ordered By` · `Approved By` · `Technical Report` (`Inspection Result` · `Description of Work Completed` · `Spare Parts Used` · `Material Requisition No & date`) · `Work Completed By` · `Work Completed Date` · `Repair Review & Acceptance` (`Accepted` / `Not Accepted`) · `Comments` · `NCR No.` · `Work Checked By` · `Check Date`.
+  - عند اختيار المعدة بتتملأ تلقائياً: `Unit Name` من التصنيف، `Unit No.` من رقم المعدة، `Locations` من اليارد/الموقع الحالي (وتقدر تعدّلها).
+  - زر **«تسجيل وطباعة النموذج»** بيحفظ الأمر ويفتح نسخة الطباعة فوراً.
+  - **بيانات المتابعة الداخلية** (لا تُطبع): العنوان المختصر (اختياري — يُشتق تلقائياً من أول سطر في وصف العطل)، الحالة، الأولوية، تاريخ بدء التنفيذ، التكلفة، الورشة/المقاول.
+- **نسخة الطباعة**: `/maintenance/<id>/print` — ورقة A4 مطابقة للنموذج الرسمي (شعار SAKNAFTA + `QHSEF 074` + جدول النموذج + شريط `QHSE MS. Doc. Info. | Level 4 | Revision No.: 5 | Issue Date: 1st, Aug 2018 | Page No.: 1 of 1`). عند الطباعة اختر A4 وهوامش «بدون (None)» وفعّل «رسومات الخلفية».
+  - أمر الصيانة الواحد بيتطبع فيه نوع الصيانة المحدد (علامة ✓) وحالة القبول/الرفض ورقم NCR.
+  - السجلات القديمة (أو اللي جاية من بوت تليجرام) بتظهر تلقائياً ببيانات المعدة كقيم افتراضية للنموذج، وأول ما تفتحها وتعدّلها وتضغط حفظ بتتكمل حقول النموذج.
+- **نموذج فارغ للطباعة**: `/maintenance/print-blank`.
+- **نموذج Word الأصلي**: [`static/forms/QHSEF-074-Maintenance-Request-Report.doc`](static/forms/QHSEF-074-Maintenance-Request-Report.doc) — متاح من أزرار «⬇ نموذج Word».
+- **أزرار الطباعة** ظاهرة في صفحة «الصيانات» وفي سجل الصيانات بصفحة المعدة.
+
+**قاعدة البيانات**: عند التحديث تُضاف الأعمدة الجديدة تلقائياً لجدول `maintenance` (`ALTER TABLE` من `db.py: migrate_db`) بدون فقدان أي بيانات قديمة:
+`charge_to, unit_name, unit_no, hours_km, location_text, ordered_by, approved_by, inspection_result, work_done, material_req, work_completed_by, acceptance, ncr_no, checked_by, check_date`.
+وتصدير Excel للصيانات (والتقرير الشامل) بقت تشمل كل حقول النموذج.
+
+---
+
 ## التقارير والتصدير
 
 من صفحة **التقارير**:
@@ -316,8 +338,8 @@ trs-workflow/
 ├── seed/
 │   └── equipment_seed.xlsx ← نسخة Excel مرفقة لتهيئة قاعدة جديدة على الاستضافة
 ├── render.yaml          ← نشر Render (مدفوع مع قرص دائم)
-├── templates/           ← قوالب الصفحات (عربية RTL)
-├── static/              ← CSS + JS
+├── templates/           ← قوالب الصفحات (عربية RTL) + maintenance_print.html (نسخة الطباعة A4 لنموذج QHSEF 074)
+├── static/              ← CSS + JS + img/qhsef-logo.png + css/qhsef074.css + forms/QHSEF-074-Maintenance-Request-Report.doc
 ├── data/
 │   ├── equipment.db     ← قاعدة البيانات (تُنشأ تلقائياً)
 │   └── source/          ← ملف Excel الأصلي للاستيراد الأول
