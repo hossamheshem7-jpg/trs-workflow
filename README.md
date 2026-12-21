@@ -259,7 +259,27 @@ pip install -r ~/trs-workflow/requirements.txt
 - ⚠️ بعد نجاح الربط: من النسخة المحلية على جهازك افتح الإعدادات → تليجرام → أزل علامة «تشغيل بوت تليجرام» ثم احفظ (أو أوقف الخادم المحلي) حتى لا يعمل بوتان على نفس التوكن. النسختان (المحلية والمستضافة) لهما قاعدتا بيانات منفصلتان — اعتبر المستضاف هو النظام الرسمي بعد النقل.
 - كل فترة (شهر تقريباً) ستحتاج الدخول لـ PythonAnywhere → **Web** وتمديد التطبيق المجاني من زر التمديد.
 
-### الخيار 2 — Render (مدفوع: خطة 0.5c-512mb + قرص دائم)
+### الخيار 2 — Hostinger VPS (يتطلب خطة VPS — ليست الاستضافة المشتركة)
+
+> Hostinger تدعم Python/Flask **فقط على VPS** (تحتاج صلاحيات root). الاستضافة المشتركة وNode.js quick-install لا تشغّل Flask/WSGI. البوت هنا يعمل بوضع **Polling** دائم على الخادم بدون Webhook.
+
+1. اطلب من Hostinger **VPS** بنظام Ubuntu 22.04/24.04 (أو ترقية الخطة الحالية).
+2. اربط نطاقاً (اختياري لـ HTTPS) بسجل `A` إلى عنوان IP الخاص بالـ VPS.
+3. من **hPanel → VPS → Browser Terminal** (أو SSH) ارفع الملف `dist/trs-workflow-pythonanywhere.zip` إلى `/root/` ثم نفّذ:
+   ```bash
+   cd /root
+   unzip -o -j trs-workflow-pythonanywhere.zip 'trs-workflow/deploy/hostinger_vps_setup.sh' -d /root/
+   sudo bash /root/hostinger_vps_setup.sh /root/trs-workflow-pythonanywhere.zip [نطاقك.com] [بريدك@example.com]
+   ```
+   (السكربت مضمّن داخل الـ ZIP في `trs-workflow/deploy/hostinger_vps_setup.sh`؛ أمر `unzip -j` يستخرجه إلى `/root/`.)
+   - يثبّت Python 3 + venv + Nginx، يستخرج التطبيق إلى `/opt/trs-workflow`، يشغّل Waitress على `127.0.0.1:8000` خلف Nginx، ويشغّل البوت في وضع Polling كخدمة systemd دائمة.
+   - **يحافظ على قاعدة البيانات والتوكن:** عند التحديث ينسخ `data/equipment.db` احتياطياً في `/opt/trs-backups/` ولا يستبدل مجلد `data/` من الـ ZIP.
+   - مع نطاق + بريد يفعّل HTTPS تلقائياً عبر Let's Encrypt.
+4. بعد نجاحه: أوقف الخادم/البوت المحلي على جهازك حتى لا يعمل بوتان على نفس التوكن.
+   - السجلات: `journalctl -u trs-workflow -f`
+   - إعادة التشغيل: `systemctl restart trs-workflow`
+
+### الخيار 3 — Render (مدفوع: خطة 0.5c-512mb + قرص دائم)
 
 - الملف `render.yaml` جاهز: خطة `0.5c-512mb` (7$/شهر) + قرص 1GB على `/var/data` (+0.25$/شهر) + وضع Polling (البوت يعمل دائماً بدون Webhook).
 - من Render: **New → Blueprint** → اختر مستودع `hossamheshem7-jpg/trs-workflow` (خاص) → اربط GitHub → Apply. عند طلب `TRS_ADMIN_PASSWORD` أدخل كلمة مرور الأدمن (اختياري).
@@ -291,7 +311,8 @@ trs-workflow/
 ├── reports.py           ← تصدير تقارير Excel
 ├── bot.py               ← بوت تليجرام (Polling + Webhook)
 ├── deploy/
-│   └── pythonanywhere_wsgi.py ← ملف WSGI الجاهز لـ PythonAnywhere
+│   ├── pythonanywhere_wsgi.py ← ملف WSGI الجاهز لـ PythonAnywhere
+│   └── hostinger_vps_setup.sh ← مثبّت تلقائي لـ Hostinger VPS (Nginx + systemd)
 ├── seed/
 │   └── equipment_seed.xlsx ← نسخة Excel مرفقة لتهيئة قاعدة جديدة على الاستضافة
 ├── render.yaml          ← نشر Render (مدفوع مع قرص دائم)
