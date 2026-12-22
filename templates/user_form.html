@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf with context %}
-{% block title %}{{ 'تعديل مستخدم' if mode == 'edit' else 'مستخدم جديد' }}{% endblock %}
-{% block page_title %}{{ 'تعديل المستخدم' if mode == 'edit' else 'إضافة مستخدم جديد' }}{% endblock %}
-{% block page_sub %}{% if user %}{{ user.full_name }} — {{ user.username }}{% else %}حدد الدور واليارد وكلمة المرور{% endif %}{% endblock %}
+{% block title %}{{ 'تعديل مستخدم' if mode == 'edit' else 'إضافة مستخدم' }}{% endblock %}
+{% block page_title %}{{ 'تعديل المستخدم' if mode == 'edit' else 'إضافة مستخدم بالبريد الإلكتروني' }}{% endblock %}
+{% block page_sub %}{% if user %}{{ user.full_name }}{% else %}أدخل الاسم والبريد — سيدخل المستخدم بحساب Google{% endif %}{% endblock %}
 {% block content %}
 
 <form method="post" action="{{ url_for('user_edit', user_id=user.id) if mode == 'edit' else url_for('user_new') }}">
@@ -15,9 +15,14 @@
         <input id="u-name" type="text" name="full_name" required value="{{ user.full_name if user else '' }}" placeholder="مثال: م. أحمد محمد">
       </div>
       <div class="field">
-        <label for="u-username">اسم المستخدم <span class="req">*</span></label>
-        <input id="u-username" type="text" name="username" required autocomplete="off" value="{{ user.username if user else '' }}" placeholder="مثال: ahmed">
-        <span class="help">حروف إنجليزية وأرقام بدون مسافات (يُستخدم في تسجيل الدخول).</span>
+        <label for="u-email">البريد الإلكتروني (Google / Gmail) {% if mode == 'new' %}<span class="req">*</span>{% endif %}</label>
+        {% if user and user.google_sub %}
+        <input id="u-email" type="email" dir="ltr" value="{{ user.email or '' }}" readonly disabled>
+        <span class="help">مرتبط بحساب Google — لا يمكن تغيير البريد. المستخدم يدخل بزر «الدخول بحساب Google».</span>
+        {% else %}
+        <input id="u-email" type="email" name="email" dir="ltr" autocomplete="off" value="{{ user.email if user else '' }}" placeholder="name@gmail.com" {{ 'required' if mode == 'new' }}>
+        <span class="help">عند أول دخول بحساب Google بنفس هذا البريد سيتم ربط الحساب تلقائياً. اتركه فارغاً إذا كان حساباً قديماً بدون بريد.</span>
+        {% endif %}
       </div>
       <div class="field">
         <label for="u-role">الدور <span class="req">*</span></label>
@@ -26,16 +31,17 @@
           <option value="{{ key }}" {{ 'selected' if (user.role if user else 'yard_manager') == key }}>{{ label }}</option>
           {% endfor %}
         </select>
-        <span class="help">مدير العمليات والصيانة يرى كل شيء — مدير اليارد مقيّد بيارده.</span>
+        <span class="help">مدير العمليات والصيانة يرى كل شيء — مدير اليارد مقيّد بيارده فقط.</span>
       </div>
       <div class="field">
         <label for="u-yard">اليارد (لمدير اليارد)</label>
         <select id="u-yard" name="yard_id">
-          <option value="">— بدون يارد (للأدمن) —</option>
+          <option value="">— بدون يارد (بانتظار التعيين / للأدمن) —</option>
           {% for y in yards %}
           <option value="{{ y.id }}" {{ 'selected' if user and user.yard_id == y.id }}>{{ y.name }} ({{ y.code }})</option>
           {% endfor %}
         </select>
+        <span class="help">إذا تُرك فارغاً لمدير اليارد فلن يرى أي بيانات حتى يتم تعيين يارد له.</span>
       </div>
       <div class="field">
         <label for="u-chat">Telegram Chat ID (اختياري)</label>
@@ -47,11 +53,9 @@
           <input type="checkbox" name="active" value="1" {{ 'checked' if not user or user.active }}> الحساب نشط
         </label>
       </div>
-      <div class="field">
-        <label for="u-pass">كلمة المرور {% if mode == 'new' %}<span class="req">*</span>{% endif %}</label>
-        <input id="u-pass" type="password" name="password" autocomplete="new-password" {{ 'required' if mode == 'new' }} placeholder="{{ 'اتركها فارغة للإبقاء على كلمة المرور الحالية' if mode == 'edit' else '6 أحرف على الأقل' }}">
-        {% if mode == 'edit' %}<span class="help">اتركها فارغة إذا لا تريد تغيير كلمة المرور.</span>{% endif %}
-      </div>
+    </div>
+    <div class="alert alert-info">
+      <span>🔐 اسم المستخدم وكلمة المرور غير مطلوبين ولا يظهران لأي أحد. {% if mode == 'new' %}سيتم إنشاء الحساب ليدخل المستخدم بحساب Google باستخدام البريد أعلاه.{% else %}لتغيير الدور أو اليارد أو الإيقاف استخدم الحقول أعلاه فقط.{% endif %}</span>
     </div>
     <div class="form-actions">
       <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if mode == 'edit' else 'إنشاء المستخدم' }}</button>

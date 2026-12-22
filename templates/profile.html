@@ -2,7 +2,7 @@
 {% from "_macros.html" import csrf with context %}
 {% block title %}الملف الشخصي{% endblock %}
 {% block page_title %}الملف الشخصي{% endblock %}
-{% block page_sub %}بيانات حسابك وربط تليجرام وتغيير كلمة المرور{% endblock %}
+{% block page_sub %}بيانات حسابك وربط تليجرام{% endblock %}
 {% block content %}
 
 <div class="grid-2 mb-block">
@@ -10,7 +10,8 @@
     <div class="card-head"><h2>👤 بيانات الحساب</h2></div>
     <div class="kv">
       <div><dt>الاسم الكامل</dt><dd><b>{{ user.full_name }}</b></dd></div>
-      <div><dt>اسم المستخدم</dt><dd><code>{{ user.username }}</code></dd></div>
+      <div><dt>البريد الإلكتروني</dt><dd>{% if user.email %}<span dir="ltr">{{ user.email }}</span>{% else %}<span class="sub">— غير مسجّل</span>{% endif %}</dd></div>
+      <div><dt>طريقة الدخول</dt><dd>{% if user.google_sub %}<span class="badge badge-ok">حساب Google</span>{% else %}<span class="badge badge-muted">حساب قديم (اسم مستخدم وكلمة مرور)</span>{% endif %}</dd></div>
       <div><dt>الدور</dt><dd><span class="badge {{ 'badge-info' if user.role == 'admin' else 'badge-neutral' }}">{{ L.role.get(user.role, user.role) }}</span></dd></div>
       <div><dt>اليارد</dt><dd>{{ current_user.yard_name or ('كل الياردات' if user.role == 'admin' else '—') }}</dd></div>
       <div><dt>آخر دخول</dt><dd>{{ user.last_login|dt }}</dd></div>
@@ -62,6 +63,13 @@
 
 <div class="grid-2 mb-block">
   <section class="card">
+    {% if user.google_sub %}
+    <div class="card-head"><h2>🔐 أمان الحساب</h2></div>
+    <div class="alert alert-success" style="display:block">
+      <b>✅ حسابك مسجّل بحساب Google.</b>
+      <div class="sub" style="margin-top:4px">لا يوجد اسم مستخدم أو كلمة مرور لهذا الحساب على الموقع — الدخول يتم من صفحة تسجيل الدخول بزر «الدخول أو التسجيل بحساب Google»، والأمان مسؤولية حساب Google الخاص بك.</div>
+    </div>
+    {% else %}
     <div class="card-head"><h2>🔒 تغيير كلمة المرور</h2></div>
     <form method="post" action="{{ url_for('profile_password') }}">
       {{ csrf() }}
@@ -80,6 +88,8 @@
       </div>
       <div class="form-actions"><button class="btn btn-primary" type="submit">تغيير كلمة المرور</button></div>
     </form>
+    <div class="help" style="margin-top:8px">هل تريد التحويل للدخول بحساب Google؟ اطلب من مدير النظام إضافة بريدك الإلكتروني إلى حسابك ثم ادخل بزر Google.</div>
+    {% endif %}
   </section>
 
   <section class="card">

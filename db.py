@@ -113,6 +113,35 @@ ROLE_LABELS = {
     "admin": "مدير العمليات والصيانة",
     "yard_manager": "مدير يارد",
 }
+# Actions/entities used by the audit log (see log_audit()).
+AUDIT_ACTION_LABELS = {
+    "login": "تسجيل دخول",
+    "login_failed": "محاولة دخول فاشلة",
+    "logout": "تسجيل خروج",
+    "create": "إضافة",
+    "update": "تعديل",
+    "delete": "حذف",
+    "status": "تغيير حالة",
+    "move": "نقل موقع",
+    "import": "استيراد",
+    "link": "ربط حساب",
+    "settings": "تعديل إعدادات",
+    "bulk": "تعديل كمية",
+}
+AUDIT_ENTITY_LABELS = {
+    "equipment": "معدة",
+    "maintenance": "صيانة",
+    "site": "موقع",
+    "movement": "حركة",
+    "bulk_item": "صنف مجمع",
+    "user": "مستخدم",
+    "owner": "أونر",
+    "yard": "يارد",
+    "category": "تصنيف",
+    "settings": "إعدادات",
+    "auth": "دخول",
+    "import": "استيراد",
+}
 SITE_TYPE_LABELS = {
     "rig": "بريمة (Rig)",
     "yard": "داخل اليارد (Yard)",
@@ -276,6 +305,8 @@ CREATE TABLE IF NOT EXISTS users (
     yard_id INTEGER REFERENCES yards(id) ON DELETE SET NULL,
     telegram_chat_id TEXT,
     link_code TEXT,
+    email TEXT,
+    google_sub TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT,
     last_login TEXT
@@ -289,6 +320,23 @@ CREATE TABLE IF NOT EXISTS import_batches (
     summary_json TEXT,
     report_json TEXT
 );
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    username TEXT,
+    full_name TEXT,
+    action TEXT NOT NULL,
+    entity TEXT,
+    entity_id INTEGER,
+    summary TEXT,
+    details TEXT,
+    ip TEXT,
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_log(user_id);
 """
 
 
@@ -345,7 +393,78 @@ def migrate_db(conn):
     for name, decl in MAINTENANCE_FORM_COLUMNS:
         if name not in cols:
             conn.execute(f"ALTER TABLE maintenance ADD COLUMN {name} {decl}")
+    ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+    for name, decl in [("email", "TEXT"), ("google_sub", "TEXT")]:
+        if name not in ucols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {name} {decl}")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE) "
+        "WHERE email IS NOT NULL AND email <> ''"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) "
+        "WHERE google_sub IS NOT NULL AND google_sub <> ''"
+    )
     conn.commit()
+
+
+def normalize_email(value):
+    return (value or "").strip().lower()
+
+
+def log_audit(conn, user, action, entity=None, entity_id=None, summary="", details=None, ip=None):
+    """Record who did what. `user` is a users row/dict (or None for anonymous)."""
+    import json
+
+    uid = uname = fname = None
+    if user is not None:
+        try:
+            uid = user["id"]
+        except (KeyError, IndexError, TypeError):
+            uid = None
+        # Usernames are deliberately never stored in the audit log (credential hiding).
+        uname = None
+        try:
+            fname = user["full_name"]
+        except (KeyError, IndexError, TypeError):
+            fname = None
+    det = None
+    if details:
+        det = json.dumps(details, ensure_ascii=False, default=str)
+    try:
+        conn.execute(
+            "INSERT INTO audit_log(user_id, username, full_name, action, entity, entity_id, summary, details, ip, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (uid, uname, fname, action, entity, entity_id, (summary or "")[:500], det, ip, now_str()),
+        )
+        conn.commit()
+    except sqlite3.Error as exc:  # auditing must never break the main action
+        print("[TRS] audit log failed:", exc, flush=True)
+
+
+def last_audit(conn, entity, entity_id):
+    try:
+        return conn.execute(
+            "SELECT * FROM audit_log WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            (entity, entity_id),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+
+
+def get_user_by_email(conn, email):
+    email = normalize_email(email)
+    if not email:
+        return None
+    return conn.execute(
+        "SELECT * FROM users WHERE email IS NOT NULL AND lower(email) = ?", (email,)
+    ).fetchone()
+
+
+def get_user_by_google_sub(conn, sub):
+    if not sub:
+        return None
+    return conn.execute("SELECT * FROM users WHERE google_sub = ?", (sub,)).fetchone()
 
 
 def new_link_code():
@@ -370,6 +489,14 @@ def init_db():
             set_setting(conn, "telegram_enabled", "0")
         if get_setting(conn, "telegram_bot_token") is None:
             set_setting(conn, "telegram_bot_token", "")
+        if get_setting(conn, "google_enabled") is None:
+            set_setting(conn, "google_enabled", "0")
+        if get_setting(conn, "google_client_id") is None:
+            set_setting(conn, "google_client_id", "")
+        if get_setting(conn, "google_client_secret") is None:
+            set_setting(conn, "google_client_secret", "")
+        if get_setting(conn, "google_allowed_domains") is None:
+            set_setting(conn, "google_allowed_domains", "gmail.com")
 
         # owners
         if conn.execute("SELECT COUNT(*) AS c FROM owners").fetchone()["c"] == 0:

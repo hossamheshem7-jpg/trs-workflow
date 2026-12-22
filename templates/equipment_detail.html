@@ -21,6 +21,9 @@
         {% if eq.size %} — {{ eq.size }}{% endif %}
         {% if eq.model_type %} — {{ eq.model_type }}{% endif %}
       </div>
+      {% if last_change %}
+      <div class="help" style="margin-top:6px">📜 آخر تغيير: {{ last_change.summary or L.audit_action.get(last_change.action, last_change.action) }} — بواسطة <b>{{ last_change.full_name or 'مستخدم' }}</b> · {{ last_change.created_at|dt }}</div>
+      {% endif %}
     </div>
     <div class="detail-actions">
       <a class="btn btn-primary" href="{{ url_for('maintenance_new', equipment_id=eq.id) }}">🛠️ تسجيل صيانة</a>

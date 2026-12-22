@@ -55,6 +55,9 @@
       <a class="nav-link {{ 'active' if ep in ['users_list', 'user_new', 'user_edit'] }}" href="{{ url_for('users_list') }}">
         <span class="nav-ico">👥</span> المستخدمين
       </a>
+      <a class="nav-link {{ 'active' if ep == 'audit_page' }}" href="{{ url_for('audit_page') }}">
+        <span class="nav-ico">📜</span> سجل التغييرات
+      </a>
       <a class="nav-link {{ 'active' if ep == 'settings_page' }}" href="{{ url_for('settings_page') }}">
         <span class="nav-ico">⚙️</span> الإعدادات
       </a>
@@ -102,6 +105,11 @@
 
     <main class="content">
       {% include "_flashes.html" %}
+      {% if pending_yard %}
+      <div class="alert alert-warning pending-banner">
+        <span>⏳ <b>حسابك مسجّل بنجاح لكنه بانتظار التعيين.</b> لم يقم مدير النظام بتعيين اليارد أو الصلاحية لحسابك بعد، لذلك لا تظهر لك أي بيانات. تواصل مع مدير النظام لتعيين اليارد الخاص بك.</span>
+      </div>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
     <footer class="footer">TRS Workflow · {{ year }} · جميع البيانات محفوظة محلياً على هذا الجهاز</footer>

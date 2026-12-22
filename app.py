@@ -14,7 +14,9 @@ import uuid
 from datetime import date, datetime, timedelta
 from functools import wraps
 from io import BytesIO
+from urllib.parse import urlencode
 
+import requests
 from flask import (
     Flask, Response, abort, flash, g, redirect, render_template, request, send_file,
     session, url_for,
@@ -44,6 +46,45 @@ SELECT e.*, c.name AS category_name, c.name_ar AS category_ar,
        s.code AS site_code, s.name AS site_name, s.site_type, s.yard_id AS yard_id,
        y.name AS yard_name, y.code AS yard_code, COALESCE(so.name, o.name) AS owner_name
 """ + BASE_FROM
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+
+# Fallback audit mapping for POST endpoints: endpoint -> (action, entity).
+# A route may override/enrich this via g.audit (see audit_note()).
+AUDIT_ENDPOINTS = {
+    "equipment_location": ("move", "equipment"),
+    "equipment_edit": ("update", "equipment"),
+    "equipment_review": ("update", "equipment"),
+    "equipment_toggle": ("status", "equipment"),
+    "maintenance_new": ("create", "maintenance"),
+    "maintenance_edit": ("update", "maintenance"),
+    "maintenance_status": ("status", "maintenance"),
+    "site_new": ("create", "site"),
+    "site_edit": ("update", "site"),
+    "site_delete": ("delete", "site"),
+    "bulk_new": ("create", "bulk_item"),
+    "bulk_edit": ("update", "bulk_item"),
+    "bulk_delete": ("delete", "bulk_item"),
+    "import_page": ("import", "import"),
+    "user_new": ("create", "user"),
+    "user_edit": ("update", "user"),
+    "settings_telegram": ("settings", "settings"),
+    "settings_google": ("settings", "settings"),
+    "owner_save": (None, "owner"),
+    "owner_delete": ("delete", "owner"),
+    "yard_save": (None, "yard"),
+    "yard_delete": ("delete", "yard"),
+    "category_save": (None, "category"),
+    "category_delete": ("delete", "category"),
+    "profile_password": ("update", "user"),
+    "profile_refresh_code": ("update", "user"),
+    "profile_unlink": ("update", "user"),
+}
+# Form keys whose values are never stored in the audit log.
+SENSITIVE_FORM_BITS = ("password", "csrf", "token", "secret")
 
 
 # ============================================================================
@@ -215,6 +256,93 @@ def create_app():
             return f(*a, **kw)
         return wrapper
 
+    # ---------------- audit trail ----------------
+    def audit_note(**kw):
+        """Enrich the audit row written by audit_after() for the current request."""
+        cur = g.get("audit") or {}
+        cur.update({k: v for k, v in kw.items() if v is not None})
+        g.audit = cur
+
+    AUDIT_SUMMARY_KEYS = (
+        "title", "full_name", "name", "code", "description", "category",
+        "username", "serial_no", "org_name", "reason",
+    )
+
+    def _audit_summary(form):
+        for key in AUDIT_SUMMARY_KEYS:
+            v = clean_text(form.get(key))
+            if v:
+                return v[:160]
+        return ""
+
+    def _audit_details(form):
+        out = {}
+        for k, v in form.items():
+            if len(out) >= 40:
+                break
+            kl = k.lower()
+            if any(bit in kl for bit in SENSITIVE_FORM_BITS):
+                continue
+            if v in ("", None):
+                continue
+            out[k] = v[:300]
+        return out
+
+    def _audit_entity_id():
+        va = request.view_args or {}
+        for key in ("eq_id", "mid", "site_id", "item_id", "user_id", "oid", "yid", "cid"):
+            if key in va:
+                return va[key]
+        return None
+
+    @app.after_request
+    def audit_after(response):
+        try:
+            if request.method != "POST" or not request.endpoint:
+                return response
+            if response.status_code >= 400:
+                return response
+            ep = request.endpoint
+            if ep in ("login", "logout", "telegram_webhook"):
+                return response
+            info = g.get("audit") or {}
+            # Only log real changes: routes call audit_note() right after a successful commit.
+            # Failed/invalid submissions (which may re-render or redirect with an error) are never logged.
+            if not info:
+                return response
+            meta = AUDIT_ENDPOINTS.get(ep)
+            form = request.form
+            action = info.get("action") or (meta[0] if meta and meta[0] else None)
+            if action is None:
+                action = "update" if (form.get("id") or "").strip() else "create"
+            entity = info.get("entity") or (meta[1] if meta else None)
+            entity_id = info.get("entity_id")
+            if entity_id is None:
+                entity_id = _audit_entity_id()
+            if entity_id is None and entity == "user" and g.get("user"):
+                entity_id = g.user["id"]
+            summary = info.get("summary") if info.get("summary") is not None else _audit_summary(form)
+            details = info.get("details") if info.get("details") is not None else _audit_details(form)
+            D.log_audit(
+                db(), g.get("user"), action, entity, entity_id, summary, details,
+                (request.remote_addr or "").strip() or None,
+            )
+        except Exception:
+            traceback.print_exc()
+        return response
+
+    # ---------------- Google sign-in config ----------------
+    def google_config(conn):
+        """Returns (enabled, client_id, client_secret) from settings."""
+        cid = (D.get_setting(conn, "google_client_id", "") or "").strip()
+        csec = (D.get_setting(conn, "google_client_secret", "") or "").strip()
+        enabled = D.get_setting(conn, "google_enabled", "0") == "1"
+        return enabled, cid, csec
+
+    def google_ready(conn):
+        enabled, cid, csec = google_config(conn)
+        return bool(enabled and cid and csec)
+
     # ---------------- template helpers ----------------
     def badge_html(label, cls):
         return Markup(f'<span class="badge badge-{cls}">{escape(label)}</span>')
@@ -268,14 +396,29 @@ def create_app():
     def inject_globals():
         conn = db()
         org_name = D.get_setting(conn, "org_name", "TRS – إدارة المعدات والصيانات")
+        gs = {
+            r["key"]: r["value"]
+            for r in conn.execute(
+                "SELECT key, value FROM settings WHERE key IN ('google_enabled', 'google_client_id', 'google_client_secret')"
+            )
+        }
+        google_login_enabled = bool(
+            gs.get("google_enabled") == "1"
+            and (gs.get("google_client_id") or "").strip()
+            and (gs.get("google_client_secret") or "").strip()
+        )
+        cu = g.get("user")
         return dict(
-            current_user=g.get("user"),
+            current_user=cu,
             csrf_token=session.get("csrf_token", ""),
             org_name=org_name,
+            google_login_enabled=google_login_enabled,
+            pending_yard=bool(cu and cu["role"] != "admin" and cu["yard_id"] is None),
             L=dict(
                 status=D.STATUS_LABELS, mtype=D.MTYPE_LABELS, mstatus=D.MSTATUS_LABELS,
                 priority=D.PRIORITY_LABELS, role=D.ROLE_LABELS, site_type=D.SITE_TYPE_LABELS,
-                source=D.SOURCE_LABELS,
+                source=D.SOURCE_LABELS, audit_action=D.AUDIT_ACTION_LABELS,
+                audit_entity=D.AUDIT_ENTITY_LABELS,
             ),
             today=D.today_str(),
             year=datetime.now().year,
@@ -320,6 +463,8 @@ def create_app():
                 conn = db()
                 conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (D.now_str(), row["id"]))
                 conn.commit()
+                D.log_audit(conn, row, "login", "auth", row["id"], "دخول باسم مستخدم وكلمة مرور",
+                            None, client_ip or None)
                 flash(f"مرحباً {row['full_name']}", "success")
                 nxt = request.args.get("next") or ""
                 if nxt.startswith("/") and not nxt.startswith("//"):
@@ -329,14 +474,194 @@ def create_app():
                 recent = [t for t in login_fails.get(rl_key, []) if now_ts - t < LOGIN_WINDOW]
                 recent.append(now_ts)
                 login_fails[rl_key] = recent[-LOGIN_MAX_FAILS * 2:]
+            # Never store the attempted username in the audit trail (usernames are hidden).
+            D.log_audit(db(), None, "login_failed", "auth", None,
+                        "محاولة دخول فاشلة باسم مستخدم وكلمة مرور", None, client_ip or None)
             flash("اسم المستخدم أو كلمة المرور غير صحيحة.", "error")
         return render_template("login.html")
 
     @app.route("/logout")
     def logout():
+        if g.user:
+            D.log_audit(db(), g.user, "logout", "auth", g.user["id"], "تسجيل خروج",
+                        None, (request.remote_addr or "").strip() or None)
         session.clear()
         flash("تم تسجيل الخروج.", "info")
         return redirect(url_for("login"))
+
+    # ========================================================================
+    # GOOGLE SIGN-IN / SIGN-UP (OAuth 2.0 Authorization Code flow)
+    # ========================================================================
+    @app.route("/auth/google")
+    def google_login():
+        if g.user:
+            return redirect(url_for("dashboard"))
+        conn = db()
+        enabled, cid, csec = google_config(conn)
+        if not (enabled and cid and csec):
+            flash("الدخول بحساب جوجل غير مفعّل حالياً. استخدم اسم المستخدم وكلمة المرور.", "error")
+            return redirect(url_for("login"))
+        state = secrets.token_urlsafe(24)
+        session["google_state"] = state
+        nxt = request.args.get("next") or ""
+        session["google_next"] = nxt if (nxt.startswith("/") and not nxt.startswith("//")) else ""
+        params = {
+            "client_id": cid,
+            "redirect_uri": url_for("google_callback", _external=True),
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "access_type": "online",
+            "prompt": "select_account",
+        }
+        return redirect(GOOGLE_AUTH_URL + "?" + urlencode(params))
+
+    def _google_unique_username(conn, email):
+        base = re.sub(r"[^a-z0-9._-]+", "", email.split("@", 1)[0].lower()) or "user"
+        cand = base[:24]
+        i = 1
+        while conn.execute("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE", (cand,)).fetchone():
+            i += 1
+            cand = f"{base[:24]}{i}"
+        return cand
+
+    @app.route("/auth/google/callback")
+    def google_callback():
+        conn = db()
+        client_ip = (request.remote_addr or "").strip() or None
+        enabled, cid, csec = google_config(conn)
+        saved_state = session.pop("google_state", "") or ""
+        nxt = session.pop("google_next", "") or ""
+        state = request.args.get("state") or ""
+        if not (enabled and cid and csec):
+            flash("الدخول بحساب جوجل غير مفعّل حالياً.", "error")
+            return redirect(url_for("login"))
+        if (not saved_state or not state or not state.isascii()
+                or not hmac.compare_digest(str(state), str(saved_state))):
+            flash("انتهت صلاحية محاولة الدخول بجوجل. أعد المحاولة من صفحة الدخول.", "error")
+            return redirect(url_for("login"))
+        if request.args.get("error"):
+            flash("تم إلغاء الدخول بحساب جوجل.", "info")
+            return redirect(url_for("login"))
+        code = request.args.get("code") or ""
+        if not code:
+            flash("لم يصل رمز التحقق من جوجل. أعد المحاولة.", "error")
+            return redirect(url_for("login"))
+        try:
+            token_resp = requests.post(
+                GOOGLE_TOKEN_URL,
+                data={
+                    "code": code,
+                    "client_id": cid,
+                    "client_secret": csec,
+                    "redirect_uri": url_for("google_callback", _external=True),
+                    "grant_type": "authorization_code",
+                },
+                timeout=20,
+            )
+            token_data = token_resp.json() if token_resp.content else {}
+            id_token = token_data.get("id_token") or ""
+            if token_resp.status_code != 200 or not id_token:
+                raise ValueError(f"token exchange failed: {token_resp.status_code}")
+            info_resp = requests.get(GOOGLE_TOKENINFO_URL, params={"id_token": id_token}, timeout=20)
+            info = info_resp.json() if info_resp.content else {}
+            if info_resp.status_code != 200:
+                raise ValueError(f"tokeninfo failed: {info_resp.status_code}")
+        except (requests.RequestException, ValueError) as exc:
+            print("[TRS] Google sign-in error:", exc, flush=True)
+            flash("تعذر التحقق من حساب جوجل حالياً. حاول مرة أخرى بعد قليل.", "error")
+            return redirect(url_for("login"))
+        if info.get("aud") != cid or info.get("iss") not in GOOGLE_ISSUERS:
+            flash("رد غير صالح من جوجل. أعد المحاولة.", "error")
+            return redirect(url_for("login"))
+        if str(info.get("email_verified", "")).lower() not in ("true", "1"):
+            flash("بريد حساب جوجل غير موثّق، لذلك لا يمكن استخدامه للدخول.", "error")
+            return redirect(url_for("login"))
+        email = D.normalize_email(info.get("email"))
+        sub = (info.get("sub") or "").strip()
+        if not email or not sub:
+            flash("لم نتمكن من قراءة البريد الإلكتروني من حساب جوجل.", "error")
+            return redirect(url_for("login"))
+        domains = [
+            d.strip().lower().lstrip("@")
+            for d in (D.get_setting(conn, "google_allowed_domains", "") or "").split(",")
+            if d.strip()
+        ]
+        if not domains:
+            domains = ["gmail.com"]
+        if "*" not in domains and email.rsplit("@", 1)[-1] not in domains:
+            flash("هذا البريد الإلكتروني غير مسموح له بالتسجيل في الموقع. تواصل مع مدير النظام.", "error")
+            return redirect(url_for("login"))
+        user = D.get_user_by_google_sub(conn, sub)
+        created = False
+        if user is None:
+            by_email = D.get_user_by_email(conn, email)
+            if by_email is not None:
+                if by_email["google_sub"] and by_email["google_sub"] != sub:
+                    flash("هذا البريد مرتبط بحساب جوجل آخر. تواصل مع مدير النظام.", "error")
+                    return redirect(url_for("login"))
+                conn.execute(
+                    "UPDATE users SET google_sub = ?, email = ? WHERE id = ?",
+                    (sub, email, by_email["id"]),
+                )
+                conn.commit()
+                user = D.get_user_by_id(conn, by_email["id"])
+                D.log_audit(
+                    conn, user, "link", "user", user["id"],
+                    f"ربط حساب {email} بحساب Google",
+                    {"provider": "google", "email": email}, client_ip,
+                )
+            else:
+                full_name = clean_text(info.get("name")) or clean_text(info.get("given_name")) or email.split("@", 1)[0]
+                username = _google_unique_username(conn, email)
+                try:
+                    cur = conn.execute(
+                        "INSERT INTO users(username, password_hash, full_name, role, yard_id, email, google_sub, "
+                        "link_code, active, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            username, generate_password_hash(secrets.token_urlsafe(32)), full_name,
+                            "yard_manager", None, email, sub, D.new_link_code(), 1, D.now_str(),
+                        ),
+                    )
+                    conn.commit()
+                except sqlite3.IntegrityError:
+                    conn.rollback()
+                    user = D.get_user_by_google_sub(conn, sub) or D.get_user_by_email(conn, email)
+                    if user is None:
+                        flash("تعذر إنشاء الحساب حالياً. حاول مرة أخرى.", "error")
+                        return redirect(url_for("login"))
+                else:
+                    user = D.get_user_by_id(conn, cur.lastrowid)
+                    created = True
+        if not user["active"]:
+            flash("حسابك موقوف حالياً. تواصل مع مدير النظام.", "error")
+            return redirect(url_for("login"))
+        session.clear()
+        session["user_id"] = user["id"]
+        session["csrf_token"] = secrets.token_urlsafe(32)
+        session.permanent = True
+        conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (D.now_str(), user["id"]))
+        conn.commit()
+        if created:
+            D.log_audit(
+                conn, user, "create", "user", user["id"],
+                f"تسجيل حساب جديد بحساب جوجل: {email}",
+                {"provider": "google", "email": email, "role": user["role"]}, client_ip,
+            )
+        D.log_audit(
+            conn, user, "login", "auth", user["id"],
+            "تسجيل حساب جديد بحساب جوجل" if created else "دخول بحساب جوجل",
+            {"provider": "google", "email": email, "new_user": created}, client_ip,
+        )
+        flash(f"مرحباً {user['full_name']}", "success")
+        if created:
+            flash(
+                "تم إنشاء حسابك تلقائياً. سجّل الدخول الآن، وسيقوم مدير النظام بتعيين اليارد الخاص بك لعرض وتعديل البيانات.",
+                "info",
+            )
+        if nxt.startswith("/") and not nxt.startswith("//"):
+            return redirect(nxt)
+        return redirect(url_for("dashboard"))
 
     # ========================================================================
     # DASHBOARD
@@ -557,6 +882,7 @@ def create_app():
         return render_template(
             "equipment_detail.html", eq=eq, maints=maints, moves=moves, sites=sites,
             extra=extra, is_admin=(g.user["role"] == "admin"), cats=cats,
+            last_change=D.last_audit(conn, "equipment", eq_id),
         )
 
     @app.route("/equipment/<int:eq_id>/location", methods=["POST"])
@@ -614,9 +940,14 @@ def create_app():
             (new_site_id, status, now, eq_id),
         )
         conn.commit()
+        from_text = D.site_label(conn, old_site_id) or "غير مسكّن"
+        to_text = f"{new_site['yard_name']} / {new_site['code']}" if new_site else "غير مسكّن"
+        audit_note(
+            action="move" if moved else "status", entity="equipment", entity_id=eq_id,
+            summary=(f"{eq['serial_no']}: {from_text} → {to_text}" if moved
+                     else f"{eq['serial_no']}: {D.STATUS_LABELS.get(status, status)}"),
+        )
         if moved:
-            from_text = D.site_label(conn, old_site_id) or "غير مسكّن"
-            to_text = f"{new_site['yard_name']} / {new_site['code']}" if new_site else "غير مسكّن"
             notify_text(
                 f"🚚 <b>نقل معدة</b>\n<code>{esc(eq['serial_no'])}</code>\nمن: {esc(from_text)}\nإلى: {esc(to_text)}\nبواسطة: {esc(user['full_name'])}",
                 yard_id=(new_site["yard_id"] if new_site else (eq["yard_id"] if eq["yard_id"] else None)),
@@ -664,6 +995,8 @@ def create_app():
             ),
         )
         conn.commit()
+        audit_note(action="update", entity="equipment", entity_id=eq_id,
+                   summary=f"{eq['serial_no']} — تعديل بيانات المعدة")
         flash("تم حفظ تعديلات المعدة.", "success")
         return redirect(url_for("equipment_detail", eq_id=eq_id))
 
@@ -678,6 +1011,8 @@ def create_app():
             abort(403)
         conn.execute("UPDATE equipment SET needs_review = 0, review_note = NULL, updated_at = ? WHERE id = ?", (D.now_str(), eq_id))
         conn.commit()
+        audit_note(action="update", entity="equipment", entity_id=eq_id,
+                   summary=f"{eq['serial_no']} — تعليم المعدة كمراجَعة")
         flash("تم تعليم المعدة كمراجَعة.", "success")
         return redirect(url_for("equipment_detail", eq_id=eq_id))
 
@@ -691,6 +1026,8 @@ def create_app():
         new_active = 0 if eq["active"] else 1
         conn.execute("UPDATE equipment SET active = ?, updated_at = ? WHERE id = ?", (new_active, D.now_str(), eq_id))
         conn.commit()
+        audit_note(action="status", entity="equipment", entity_id=eq_id,
+                   summary=f"{eq['serial_no']} — {'تفعيل' if new_active else 'تعطيل'} المعدة")
         flash("تم تفعيل المعدة." if new_active else "تم تعطيل المعدة.", "success")
         return redirect(url_for("equipment_detail", eq_id=eq_id))
 
@@ -965,6 +1302,8 @@ def create_app():
             new_id = cur.lastrowid
             sync_equipment_status(conn, eq_id)
             conn.commit()
+            audit_note(action="create", entity="maintenance", entity_id=new_id,
+                       summary=f"{eq['serial_no']} — {data['title']}")
             notify_text(
                 f"🛠️ <b>صيانة جديدة #{new_id}</b>\n<code>{esc(eq['serial_no'])}</code> — {esc(eq['category_name'] or '')}\n"
                 f"{esc(D.MTYPE_LABELS.get(data['mtype'], data['mtype']))} — {esc(data['title'])}\nبواسطة: {esc(user['full_name'])}",
@@ -1008,6 +1347,8 @@ def create_app():
             )
             sync_equipment_status(conn, m["equipment_id"])
             conn.commit()
+            audit_note(action="update", entity="maintenance", entity_id=mid,
+                       summary=f"{m['serial_no']} — {data['title']}")
             if old_status != data["status"]:
                 notify_text(
                     f"🔄 <b>تحديث صيانة #{mid}</b>\n<code>{esc(m['serial_no'])}</code>: "
@@ -1026,7 +1367,10 @@ def create_app():
         for k in ("unit_name", "unit_no", "locations"):
             if not sheet.get(k):
                 sheet[k] = base[k]
-        return render_template("maintenance_form.html", mode="edit", record=m, eq=eq, eq_options=None, preset=None, sheet=sheet)
+        return render_template(
+            "maintenance_form.html", mode="edit", record=m, eq=eq, eq_options=None, preset=None,
+            sheet=sheet, last_change=D.last_audit(conn, "maintenance", mid),
+        )
 
     @app.route("/maintenance/print-blank")
     @login_required
@@ -1077,6 +1421,8 @@ def create_app():
         )
         sync_equipment_status(conn, m["equipment_id"])
         conn.commit()
+        audit_note(action="status", entity="maintenance", entity_id=mid,
+                   summary=f"{m['serial_no']} — {D.MSTATUS_LABELS.get(m['status'], m['status'])} → {D.MSTATUS_LABELS.get(new_status, new_status)}")
         notify_text(
             f"🔄 <b>تحديث صيانة #{mid}</b>\n<code>{esc(m['serial_no'])}</code>: "
             f"{esc(D.MSTATUS_LABELS.get(m['status'], m['status']))} → {esc(D.MSTATUS_LABELS.get(new_status, new_status))}\n"
@@ -1188,11 +1534,13 @@ def create_app():
             active = 1 if request.form.get("active") else 0
             notes = clean_multiline(request.form.get("notes"))
             try:
-                conn.execute(
+                cur = conn.execute(
                     "INSERT INTO sites(code, name, yard_id, owner_id, site_type, active, notes, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
                     (code, name, yard["id"], owner_id, stype, active, notes, D.now_str(), D.now_str()),
                 )
                 conn.commit()
+                audit_note(action="create", entity="site", entity_id=cur.lastrowid,
+                           summary=f"{code} — {name} ({yard['name']})")
                 flash(f"تمت إضافة الموقع/البريمة: {code}", "success")
                 return redirect(url_for("sites_list"))
             except sqlite3.IntegrityError:
@@ -1236,6 +1584,7 @@ def create_app():
                     (code, name, yard_id, owner_id, stype, active, notes, D.now_str(), site_id),
                 )
                 conn.commit()
+                audit_note(action="update", entity="site", entity_id=site_id, summary=f"{code} — {name}")
                 flash("تم حفظ الموقع/البريمة.", "success")
                 return redirect(url_for("sites_list"))
             except sqlite3.IntegrityError:
@@ -1259,6 +1608,8 @@ def create_app():
         else:
             conn.execute("DELETE FROM sites WHERE id = ?", (site_id,))
             conn.commit()
+            audit_note(action="delete", entity="site", entity_id=site_id,
+                       summary=f"{site['code']} — {site['name']}")
             flash("تم حذف الموقع.", "success")
         return redirect(url_for("sites_list"))
 
@@ -1334,7 +1685,7 @@ def create_app():
                         yard_id = s["yard_id"]
                 elif user["role"] != "admin":
                     yard_id = user["yard_id"]
-                conn.execute(
+                cur = conn.execute(
                     "INSERT INTO bulk_items(category, description, size, quantity, site_id, yard_id, notes, source, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
                     (
                         category, clean_text(request.form.get("description")), clean_text(request.form.get("size")),
@@ -1343,6 +1694,8 @@ def create_app():
                     ),
                 )
                 conn.commit()
+                audit_note(action="create", entity="bulk_item", entity_id=cur.lastrowid,
+                           summary=f"{category} — {clean_text(request.form.get('description'))}")
                 flash("تمت إضافة الصنف.", "success")
                 return redirect(url_for("bulk_list"))
         return render_template("bulk_form.html", mode="new", item=item, sites=sites, yards=yards, cats=cats)
@@ -1382,6 +1735,8 @@ def create_app():
                     ),
                 )
                 conn.commit()
+                audit_note(action="update", entity="bulk_item", entity_id=item_id,
+                           summary=f"{category} — {clean_text(request.form.get('description'))}")
                 flash("تم حفظ الصنف.", "success")
                 return redirect(url_for("bulk_list"))
         return render_template("bulk_form.html", mode="edit", item=item, sites=sites, yards=yards, cats=cats)
@@ -1397,6 +1752,8 @@ def create_app():
             abort(403)
         conn.execute("DELETE FROM bulk_items WHERE id = ?", (item_id,))
         conn.commit()
+        audit_note(action="delete", entity="bulk_item", entity_id=item_id,
+                   summary=f"{item['category']} — {item['description'] or ''}")
         flash("تم حذف الصنف.", "success")
         return redirect(url_for("bulk_list"))
 
@@ -1431,6 +1788,11 @@ def create_app():
                 f"مواقع جديدة: {tot['new_sites']} — تعارضات: {tot['conflicts']}\nبواسطة: {esc(g.user['full_name'])}",
                 admin_only=True,
             )
+            audit_note(action="import", entity="import", entity_id=report["batch_id"],
+                       summary=f"استيراد ملف: {orig_name}",
+                       details={"file": orig_name, "new": tot["new"], "updated": tot["updated"],
+                                "moved": tot["moved"], "new_sites": tot["new_sites"],
+                                "conflicts": tot["conflicts"]})
             flash(
                 f"تم الاستيراد بنجاح: {tot['new']} معدة جديدة، {tot['updated']} محدّثة، {tot['moved']} منقولة، "
                 f"{tot['new_sites']} موقع جديد.",
@@ -1641,36 +2003,48 @@ def create_app():
         ).fetchall()
         return render_template("users.html", users=users)
 
+    def _valid_email(value):
+        v = D.normalize_email(value)
+        return v if re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v) else ""
+
     @app.route("/users/new", methods=["GET", "POST"])
     @admin_required
     def user_new():
         conn = db()
         yards = conn.execute("SELECT * FROM yards ORDER BY id").fetchall()
         if request.method == "POST":
-            username = clean_text(request.form.get("username"))
-            password = request.form.get("password") or ""
             full_name = clean_text(request.form.get("full_name"))
+            email = _valid_email(request.form.get("email"))
             role = request.form.get("role") if request.form.get("role") in D.ROLE_LABELS else "yard_manager"
             yard_id = to_int(request.form.get("yard_id")) or None
             chat_id = clean_text(request.form.get("telegram_chat_id"))
             active = 1 if request.form.get("active") else 0
             err = None
-            if not username or not full_name or not password:
-                err = "اسم المستخدم والاسم الكامل وكلمة المرور مطلوبة."
+            if not full_name or not email:
+                err = "الاسم الكامل وبريد جوجل (Gmail) مطلوبان."
+            elif D.get_user_by_email(conn, email):
+                err = "هذا البريد الإلكتروني مسجّل بالفعل."
             if err:
                 flash(err, "error")
             else:
                 try:
-                    conn.execute(
-                        "INSERT INTO users(username, password_hash, full_name, role, yard_id, telegram_chat_id, link_code, active, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (username, generate_password_hash(password), full_name, role, yard_id if role == "yard_manager" else None,
-                         chat_id, D.new_link_code(), active, D.now_str()),
+                    # Username and password are internal only (never shown); the user signs in with Google.
+                    username = _google_unique_username(conn, email)
+                    cur = conn.execute(
+                        "INSERT INTO users(username, password_hash, full_name, role, yard_id, email, telegram_chat_id, link_code, active, created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (username, generate_password_hash(secrets.token_urlsafe(32)), full_name, role,
+                         yard_id if role == "yard_manager" else None, email, chat_id, D.new_link_code(), active, D.now_str()),
                     )
                     conn.commit()
-                    flash("تم إنشاء المستخدم.", "success")
+                    audit_note(action="create", entity="user", entity_id=cur.lastrowid,
+                               summary=full_name, details={"email": email, "role": role,
+                                                           "yard_id": yard_id if role == "yard_manager" else None,
+                                                           "active": bool(active)})
+                    flash("تم إنشاء المستخدم. سيدخل بحساب جوجل باستخدام نفس البريد الإلكتروني.", "success")
                     return redirect(url_for("users_list"))
                 except sqlite3.IntegrityError:
-                    flash("اسم المستخدم مستخدم بالفعل.", "error")
+                    flash("هذا البريد الإلكتروني مسجّل بالفعل.", "error")
         return render_template("user_form.html", mode="new", user=None, yards=yards)
 
     @app.route("/users/<int:user_id>/edit", methods=["GET", "POST"])
@@ -1682,8 +2056,6 @@ def create_app():
             abort(404)
         yards = conn.execute("SELECT * FROM yards ORDER BY id").fetchall()
         if request.method == "POST":
-            username = clean_text(request.form.get("username"))
-            password = request.form.get("password") or ""
             full_name = clean_text(request.form.get("full_name"))
             role = request.form.get("role") if request.form.get("role") in D.ROLE_LABELS else u["role"]
             yard_id = to_int(request.form.get("yard_id")) or None
@@ -1692,23 +2064,43 @@ def create_app():
             if user_id == g.user["id"]:
                 role = "admin"
                 active = 1
-            if not username or not full_name:
-                flash("اسم المستخدم والاسم الكامل مطلوبان.", "error")
+            # Email can be set/changed only while no Google account is linked yet.
+            if u["google_sub"]:
+                email = u["email"] or ""
+            elif "email" not in request.form:
+                email = u["email"] or ""  # field not submitted: keep the saved email
             else:
-                try:
-                    conn.execute(
-                        "UPDATE users SET username = ?, full_name = ?, role = ?, yard_id = ?, telegram_chat_id = ?, active = ? WHERE id = ?",
-                        (username, full_name, role, yard_id if role == "yard_manager" else None, chat_id, active, user_id),
-                    )
-                    if password:
-                        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(password), user_id))
-                    if not u["link_code"]:
-                        conn.execute("UPDATE users SET link_code = ? WHERE id = ?", (D.new_link_code(), user_id))
-                    conn.commit()
-                    flash("تم حفظ المستخدم.", "success")
-                    return redirect(url_for("users_list"))
-                except sqlite3.IntegrityError:
-                    flash("اسم المستخدم مستخدم بالفعل.", "error")
+                email_in = (request.form.get("email") or "").strip()
+                if email_in:
+                    email = _valid_email(email_in)
+                    if not email:
+                        flash("صيغة البريد الإلكتروني غير صحيحة.", "error")
+                        return render_template("user_form.html", mode="edit", user=u, yards=yards)
+                else:
+                    email = ""
+            if not full_name:
+                flash("الاسم الكامل مطلوب.", "error")
+            else:
+                dup = D.get_user_by_email(conn, email) if email else None
+                if dup is not None and dup["id"] != user_id:
+                    flash("هذا البريد الإلكتروني مسجّل لمستخدم آخر.", "error")
+                else:
+                    try:
+                        conn.execute(
+                            "UPDATE users SET full_name = ?, role = ?, yard_id = ?, email = ?, telegram_chat_id = ?, active = ? WHERE id = ?",
+                            (full_name, role, yard_id if role == "yard_manager" else None,
+                             email or None, chat_id, active, user_id),
+                        )
+                        if not u["link_code"]:
+                            conn.execute("UPDATE users SET link_code = ? WHERE id = ?", (D.new_link_code(), user_id))
+                        conn.commit()
+                        audit_note(action="update", entity="user", entity_id=user_id, summary=full_name,
+                                   details={"role": role, "yard_id": yard_id if role == "yard_manager" else None,
+                                            "email": email or None, "active": bool(active)})
+                        flash("تم حفظ المستخدم.", "success")
+                        return redirect(url_for("users_list"))
+                    except sqlite3.IntegrityError:
+                        flash("هذا البريد الإلكتروني مسجّل بالفعل.", "error")
         return render_template("user_form.html", mode="edit", user=u, yards=yards)
 
     # ========================================================================
@@ -1743,6 +2135,7 @@ def create_app():
                 bot_online = (datetime.now() - hb).total_seconds() < 97
             except ValueError:
                 bot_online = False
+        g_enabled, g_cid, g_csec = google_config(conn)
         return render_template(
             "settings.html", owners=owners, yards=yards, categories=categories, token=bool(token),
             token_tail=token[-4:] if len(token) >= 12 else "",
@@ -1750,7 +2143,51 @@ def create_app():
             bot_username=D.get_setting(conn, "bot_username", ""),
             bot_mode=bot_mode, webhook_ok=webhook_ok, webhook_url=webhook_url,
             public_url=public_url,
+            google_enabled=g_enabled, google_ready=bool(g_enabled and g_cid and g_csec),
+            google_client_id=g_cid, google_secret_set=bool(g_csec),
+            google_secret_tail=g_csec[-4:] if len(g_csec) >= 12 else "",
+            google_allowed_domains=D.get_setting(conn, "google_allowed_domains", "gmail.com"),
+            google_redirect_uri=url_for("google_callback", _external=True),
         )
+
+    @app.route("/settings/google", methods=["POST"])
+    @admin_required
+    def settings_google():
+        conn = db()
+        old_cid = (D.get_setting(conn, "google_client_id", "") or "").strip()
+        old_csec = (D.get_setting(conn, "google_client_secret", "") or "").strip()
+        cid = (request.form.get("client_id") or "").strip()
+        submitted = (request.form.get("client_secret") or "").strip()
+        if request.form.get("clear_secret") or request.form.get("clear_google"):
+            csec = ""
+        elif submitted:
+            csec = submitted
+        else:
+            csec = old_csec  # empty field keeps the saved secret
+        want_enabled = bool(request.form.get("enabled")) and not request.form.get("clear_google")
+        raw_domains = (request.form.get("allowed_domains") or "").strip()
+        parts = [p.strip().lower().lstrip("@") for p in re.split(r"[\s,;]+", raw_domains) if p.strip()]
+        if not parts:
+            parts = ["gmail.com"]
+        if "*" in parts:
+            parts = ["*"]
+        domains = ", ".join(dict.fromkeys(parts))
+        D.set_setting(conn, "google_client_id", cid)
+        D.set_setting(conn, "google_client_secret", csec)
+        D.set_setting(conn, "google_allowed_domains", domains)
+        D.set_setting(conn, "google_enabled", "1" if (want_enabled and cid and csec) else "0")
+        conn.commit()
+        audit_note(action="settings", entity="settings",
+                   details={"google_enabled": bool(want_enabled and cid and csec),
+                            "client_id_changed": cid != old_cid, "secret_changed": csec != old_csec,
+                            "allowed_domains": domains})
+        if want_enabled and not (cid and csec):
+            flash("تم الحفظ، لكن الدخول بجوجل لن يعمل حتى تدخل Client ID و Client Secret.", "warning")
+        elif want_enabled:
+            flash("تم حفظ إعدادات الدخول بحساب جوجل وتفعيلها.", "success")
+        else:
+            flash("تم حفظ الإعدادات. الدخول بحساب جوجل غير مفعّل حالياً.", "success")
+        return redirect(url_for("settings_page") + "#google")
 
     @app.route("/settings/telegram", methods=["POST"])
     @admin_required
@@ -1783,6 +2220,9 @@ def create_app():
             D.set_setting(conn, "telegram_update_offset", "")
             D.set_setting(conn, "telegram_last_update_id", "")
         conn.commit()
+        audit_note(action="settings", entity="settings",
+                   details={"telegram_enabled": bool(want_enabled and token),
+                            "token_changed": bool(token_changed), "org_name": org or ""})
         if BOT.bot_mode() == "webhook":
             ok, msg = BOT.sync_webhook(request.url_root, rotate_secret=token_changed)
             if want_enabled and token:
@@ -1842,8 +2282,10 @@ def create_app():
             try:
                 if oid:
                     conn.execute("UPDATE owners SET name = ?, name_en = ?, notes = ? WHERE id = ?", (name, name_en, notes, oid))
+                    audit_note(action="update", entity="owner", entity_id=oid, summary=name)
                 else:
-                    conn.execute("INSERT INTO owners(name, name_en, notes) VALUES(?,?,?)", (name, name_en, notes))
+                    cur = conn.execute("INSERT INTO owners(name, name_en, notes) VALUES(?,?,?)", (name, name_en, notes))
+                    audit_note(action="create", entity="owner", entity_id=cur.lastrowid, summary=name)
                 conn.commit()
                 flash("تم حفظ الأونر.", "success")
             except sqlite3.IntegrityError:
@@ -1854,8 +2296,10 @@ def create_app():
     @admin_required
     def owner_delete(oid):
         conn = db()
+        old = conn.execute("SELECT name FROM owners WHERE id = ?", (oid,)).fetchone()
         conn.execute("DELETE FROM owners WHERE id = ?", (oid,))
         conn.commit()
+        audit_note(action="delete", entity="owner", entity_id=oid, summary=(old["name"] if old else ""))
         flash("تم حذف الأونر (أي مواقع/يارادات مرتبطة أصبحت بدون أونر).", "success")
         return redirect(url_for("settings_page") + "#owners")
 
@@ -1874,8 +2318,10 @@ def create_app():
             try:
                 if yid:
                     conn.execute("UPDATE yards SET name = ?, code = ?, owner_id = ?, notes = ? WHERE id = ?", (name, code, owner_id, notes, yid))
+                    audit_note(action="update", entity="yard", entity_id=yid, summary=f"{name} ({code})")
                 else:
-                    conn.execute("INSERT INTO yards(name, code, owner_id, notes) VALUES(?,?,?,?)", (name, code, owner_id, notes))
+                    cur = conn.execute("INSERT INTO yards(name, code, owner_id, notes) VALUES(?,?,?,?)", (name, code, owner_id, notes))
+                    audit_note(action="create", entity="yard", entity_id=cur.lastrowid, summary=f"{name} ({code})")
                 conn.commit()
                 flash("تم حفظ اليارد.", "success")
             except sqlite3.IntegrityError:
@@ -1890,8 +2336,11 @@ def create_app():
         if cnt:
             flash("لا يمكن حذف اليارد لوجود مواقع/بريمات مسجلة عليه.", "error")
         else:
+            old = conn.execute("SELECT name, code FROM yards WHERE id = ?", (yid,)).fetchone()
             conn.execute("DELETE FROM yards WHERE id = ?", (yid,))
             conn.commit()
+            audit_note(action="delete", entity="yard", entity_id=yid,
+                       summary=(f"{old['name']} ({old['code']})" if old else ""))
             flash("تم حذف اليارد.", "success")
         return redirect(url_for("settings_page") + "#yards")
 
@@ -1909,8 +2358,10 @@ def create_app():
             try:
                 if cid:
                     conn.execute("UPDATE categories SET name = ?, name_ar = ?, sort_order = ? WHERE id = ?", (name, name_ar, sort_order, cid))
+                    audit_note(action="update", entity="category", entity_id=cid, summary=f"{name} — {name_ar}")
                 else:
-                    conn.execute("INSERT INTO categories(name, name_ar, sort_order) VALUES(?,?,?)", (name, name_ar, sort_order))
+                    cur = conn.execute("INSERT INTO categories(name, name_ar, sort_order) VALUES(?,?,?)", (name, name_ar, sort_order))
+                    audit_note(action="create", entity="category", entity_id=cur.lastrowid, summary=f"{name} — {name_ar}")
                 conn.commit()
                 flash("تم حفظ التصنيف.", "success")
             except sqlite3.IntegrityError:
@@ -1925,10 +2376,71 @@ def create_app():
         if cnt:
             flash("لا يمكن حذف التصنيف لوجود معدات مرتبطة به.", "error")
         else:
+            old = conn.execute("SELECT name, name_ar FROM categories WHERE id = ?", (cid,)).fetchone()
             conn.execute("DELETE FROM categories WHERE id = ?", (cid,))
             conn.commit()
+            audit_note(action="delete", entity="category", entity_id=cid,
+                       summary=(f"{old['name']} — {old['name_ar'] or ''}" if old else ""))
             flash("تم حذف التصنيف.", "success")
         return redirect(url_for("settings_page") + "#categories")
+
+    # ========================================================================
+    # AUDIT LOG (admin only) — who changed what and when
+    # ========================================================================
+    @app.route("/audit")
+    @admin_required
+    def audit_page():
+        conn = db()
+        where = ["1 = 1"]
+        params = []
+        q = (request.args.get("q") or "").strip()
+        if q:
+            like = f"%{q}%"
+            where.append(
+                "(a.summary LIKE ? OR a.details LIKE ? OR COALESCE(a.full_name, u.full_name, '') LIKE ? "
+                "OR CAST(a.entity_id AS TEXT) LIKE ?)"
+            )
+            params += [like, like, like, like]
+        action = (request.args.get("action") or "").strip()
+        if action in D.AUDIT_ACTION_LABELS:
+            where.append("a.action = ?")
+            params.append(action)
+        else:
+            action = ""
+        entity = (request.args.get("entity") or "").strip()
+        if entity in D.AUDIT_ENTITY_LABELS:
+            where.append("a.entity = ?")
+            params.append(entity)
+        else:
+            entity = ""
+        uid_filter = to_int(request.args.get("user_id"))
+        if uid_filter:
+            where.append("a.user_id = ?")
+            params.append(uid_filter)
+        date_from = valid_date(request.args.get("date_from"))
+        date_to = valid_date(request.args.get("date_to"))
+        if date_from:
+            where.append("a.created_at >= ?")
+            params.append(date_from + " 00:00:00")
+        if date_to:
+            where.append("a.created_at <= ?")
+            params.append(date_to + " 23:59:59")
+        wsql = " AND ".join(where)
+        base = "FROM audit_log a LEFT JOIN users u ON u.id = a.user_id"
+        total = conn.execute(f"SELECT COUNT(*) AS c {base} WHERE {wsql}", params).fetchone()["c"]
+        pg = paginate(total, to_int(request.args.get("page"), 1), 50)
+        rows = conn.execute(
+            f"""SELECT a.id, a.user_id, a.full_name, u.full_name AS current_full_name, a.action, a.entity,
+                       a.entity_id, a.summary, a.details, a.ip, a.created_at
+                {base} WHERE {wsql} ORDER BY a.id DESC LIMIT 50 OFFSET ?""",
+            params + [pg["offset"]],
+        ).fetchall()
+        users = conn.execute("SELECT id, full_name FROM users ORDER BY full_name COLLATE NOCASE").fetchall()
+        return render_template(
+            "audit.html", rows=rows, pg=pg, users=users, total=total,
+            filters={"q": q, "action": action, "entity": entity, "user_id": uid_filter or "",
+                     "date_from": date_from or "", "date_to": date_to or ""},
+        )
 
     # ========================================================================
     # PROFILE
@@ -1949,6 +2461,8 @@ def create_app():
     def profile_password():
         conn = db()
         user = D.get_user_by_id(conn, g.user["id"])
+        if user["google_sub"]:
+            abort(403)
         cur = request.form.get("current_password") or ""
         new = request.form.get("new_password") or ""
         confirm = request.form.get("confirm_password") or ""
@@ -1961,6 +2475,8 @@ def create_app():
         else:
             conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(new), user["id"]))
             conn.commit()
+            audit_note(action="update", entity="user", entity_id=user["id"],
+                       summary="تغيير كلمة المرور", details={"field": "password"})
             flash("تم تغيير كلمة المرور.", "success")
         return redirect(url_for("profile"))
 
@@ -1970,6 +2486,8 @@ def create_app():
         conn = db()
         conn.execute("UPDATE users SET link_code = ?, telegram_chat_id = NULL WHERE id = ?", (D.new_link_code(), g.user["id"]))
         conn.commit()
+        audit_note(action="update", entity="user", entity_id=g.user["id"],
+                   summary="توليد كود ربط تليجرام جديد وإلغاء الربط السابق")
         flash("تم توليد كود ربط جديد وإلغاء الربط السابق.", "success")
         return redirect(url_for("profile"))
 
@@ -1979,6 +2497,7 @@ def create_app():
         conn = db()
         conn.execute("UPDATE users SET telegram_chat_id = NULL WHERE id = ?", (g.user["id"],))
         conn.commit()
+        audit_note(action="update", entity="user", entity_id=g.user["id"], summary="إلغاء ربط التليجرام")
         flash("تم إلغاء ربط التليجرام.", "info")
         return redirect(url_for("profile"))
 

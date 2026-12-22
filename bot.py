@@ -696,6 +696,11 @@ def _assign_equipment(conn, user, eq, site, reason):
         (eq["id"], old_site_id, site["id"], from_text, to_text, now, reason, "bot", user["id"]),
     )
     _sync_equipment_status(conn, eq["id"])
+    D.log_audit(
+        conn, user, "move", "equipment", eq["id"],
+        f"{eq['serial_no']}: {from_text or 'غير مسكّن'} → {to_text}",
+        {"source": "bot", "reason": reason, "to_site_id": site["id"]},
+    )
     return True, from_text
 
 
@@ -726,6 +731,13 @@ def _handle_new_equipment(conn, token, chat_id, user, text, serials, site):
             )
         created.append((eid, serial))
     conn.commit()
+    for eid, serial in created:
+        D.log_audit(
+            conn, user, "create", "equipment", eid,
+            f"{serial} — إضافة معدة جديدة عبر تليجرام"
+            + (f" في {site['yard_name']} / {site['code']}" if site else " (غير مسكّنة)"),
+            {"source": "bot", "site_id": site["id"] if site else None},
+        )
     lines = []
     if len(created) == 1:
         eid, serial = created[0]
@@ -998,6 +1010,12 @@ def _handle_report(conn, token, chat_id, user, raw_text):
     # keep equipment status in sync with open maintenance records (same rule as the web app)
     _sync_equipment_status(conn, eq["id"])
     conn.commit()
+    D.log_audit(conn, user, "create", "maintenance", mid, f"{eq['serial_no']} — {title}",
+                {"source": "bot", "mtype": mtype, "status": status})
+    if moved:
+        D.log_audit(conn, user, "move", "equipment", eq["id"],
+                    f"{eq['serial_no']}: {from_text or 'غير مسكّن'} → {to_text}",
+                    {"source": "bot", "reason": "تحديث موقع من تقرير صيانة عبر تليجرام"})
 
     where = _site_display(site) if site else _where_clause(eq)
     lines = [
@@ -1130,6 +1148,8 @@ def handle_update(token, update):
                 (str(chat_id), target["id"]),
             )
             conn.commit()
+            D.log_audit(conn, target, "link", "user", target["id"],
+                        f"ربط حساب {target['full_name']} بتليجرام", {"source": "bot"})
             send_message(
                 token, chat_id,
                 f"✅ تم ربط الحساب: <b>{esc(target['full_name'])}</b> ({esc(D.ROLE_LABELS.get(target['role'], target['role']))}).\n\n"
@@ -1342,13 +1362,15 @@ def handle_update(token, update):
                 )
                 return
             now = D.now_str()
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO sites(code, name, yard_id, owner_id, site_type, active, notes, created_at, updated_at) "
                 "VALUES(?,?,?,?,?,?,?,?,?)",
                 (code, name, yard["id"], None, "rig", 1,
                  f"أُضيف عبر تليجرام بواسطة {user['full_name']}", now, now),
             )
             conn.commit()
+            D.log_audit(conn, user, "create", "site", cur.lastrowid,
+                        f"{code} — {name} ({yard['name']})", {"source": "bot"})
             owner_row = conn.execute(
                 "SELECT o.name FROM yards y LEFT JOIN owners o ON o.id = y.owner_id WHERE y.id = ?",
                 (yard["id"],),
@@ -1430,6 +1452,9 @@ def handle_update(token, update):
             old_label = D.STATUS_LABELS.get(eq["status"], eq["status"])
             conn.execute("UPDATE equipment SET status = ?, updated_at = ? WHERE id = ?", (new_status, D.now_str(), eq["id"]))
             conn.commit()
+            D.log_audit(conn, user, "status", "equipment", eq["id"],
+                        f"{eq['serial_no']}: {old_label} → {D.STATUS_LABELS.get(new_status, new_status)}",
+                        {"source": "bot", "from": eq["status"], "to": new_status})
             send_message(
                 token, chat_id,
                 f"✅ تم تحديث حالة <code>{esc(eq['serial_no'])}</code>: {esc(old_label)} → <b>{esc(D.STATUS_LABELS.get(new_status, new_status))}</b>",
@@ -1468,6 +1493,9 @@ def handle_update(token, update):
                 (eq["id"], old_site_id, site["id"], from_text, to_text, now, "نقل عبر تليجرام", "bot", user["id"]),
             )
             conn.commit()
+            D.log_audit(conn, user, "move", "equipment", eq["id"],
+                        f"{eq['serial_no']}: {from_text or 'غير مسكّن'} → {to_text}",
+                        {"source": "bot", "reason": "نقل عبر تليجرام", "to_site_id": site["id"]})
             send_message(token, chat_id, f"✅ تم نقل <code>{esc(eq['serial_no'])}</code> من {esc(from_text or 'غير مسكّن')} إلى <b>{esc(to_text)}</b>")
 
         elif cmd in ("/mt", "/maintenance_new", "/صيانة_جديدة"):
@@ -1506,6 +1534,8 @@ def handle_update(token, update):
             if eq["current_site_id"]:
                 conn.execute("UPDATE equipment SET status = 'under_maintenance', updated_at = ? WHERE id = ?", (now, eq["id"]))
             conn.commit()
+            D.log_audit(conn, user, "create", "maintenance", cur.lastrowid, f"{eq['serial_no']} — {title}",
+                        {"source": "bot", "mtype": mtype, "status": "open"})
             send_message(
                 token, chat_id,
                 f"✅ تم تسجيل صيانة #{cur.lastrowid} للمعدة <code>{esc(eq['serial_no'])}</code>: "

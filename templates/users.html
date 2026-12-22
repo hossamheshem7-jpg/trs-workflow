@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}المستخدمين{% endblock %}
 {% block page_title %}المستخدمين والصلاحيات{% endblock %}
-{% block page_sub %}مدير العمليات يرى كل الياردات — مدير اليارد يرى يارده فقط{% endblock %}
+{% block page_sub %}مدير العمليات يرى كل الياردات — مدير اليارد يرى يارده فقط · بيانات الدخول مخفية ولا تظهر لأحد{% endblock %}
 {% block content %}
 
 <div class="list-head">
   <div class="count">عدد المستخدمين: <b>{{ users|length }}</b></div>
-  <a class="btn btn-primary" href="{{ url_for('user_new') }}">＋ مستخدم جديد</a>
+  <a class="btn btn-primary" href="{{ url_for('user_new') }}">＋ إضافة مستخدم بالبريد</a>
 </div>
 
 <div class="table-wrap">
@@ -14,7 +14,7 @@
     <thead>
       <tr>
         <th>الاسم الكامل</th>
-        <th>اسم المستخدم</th>
+        <th>البريد الإلكتروني (Google)</th>
         <th>الدور</th>
         <th>اليارد</th>
         <th>تليجرام</th>
@@ -27,12 +27,21 @@
       {% for u in users %}
       <tr>
         <td><b>{{ u.full_name }}</b></td>
-        <td><code>{{ u.username }}</code></td>
+        <td>
+          {% if u.email %}<span dir="ltr">{{ u.email }}</span>
+            {% if u.google_sub %}<span class="badge badge-ok" title="تم الدخول بحساب Google">Google ✓</span>
+            {% else %}<span class="badge badge-muted" title="سيُربط تلقائياً عند أول دخول بحساب Google بنفس البريد">بانتظار أول دخول</span>{% endif %}
+          {% else %}<span class="sub">— حساب قديم</span>{% endif %}
+        </td>
         <td>
           {% if u.role == 'admin' %}<span class="badge badge-info">{{ L.role.get(u.role, u.role) }}</span>
           {% else %}<span class="badge badge-neutral">{{ L.role.get(u.role, u.role) }}</span>{% endif %}
         </td>
-        <td>{{ u.yard_name or ('كل الياردات' if u.role == 'admin' else '—') }}</td>
+        <td>
+          {% if u.yard_name %}{{ u.yard_name }}
+          {% elif u.role == 'admin' %}كل الياردات
+          {% else %}<span class="badge badge-warn" title="لم يتم تعيين يارد بعد — الحساب لا يرى أي بيانات">بانتظار تعيين اليارد</span>{% endif %}
+        </td>
         <td>
           {% if u.telegram_chat_id %}<span class="badge badge-ok">مرتبط</span>
           {% else %}<span class="badge badge-muted">غير مرتبط</span>{% endif %}
@@ -51,7 +60,7 @@
 </div>
 
 <div class="alert alert-info mt">
-  <span>🔐 كل مستخدم يربط حسابه بتليجرام من صفحة «الملف الشخصي» عبر كود ربط، ثم يرسل <code>/link الكود</code> للبوت. لا تشارك كلمة المرور مع أي شخص.</span>
+  <span>🔐 لا يظهر اسم المستخدم أو كلمة المرور لأي مستخدم — بما في ذلك مدير النظام. المستخدمون يدخلون بحساب Google (Gmail)، والحسابات القديمة يمكن ربطها بإضافة بريدها الإلكتروني من زر «تعديل». كل مستخدم يربط حسابه بتليجرام من صفحة «الملف الشخصي» عبر كود ربط، ثم يرسل <code>/link الكود</code> للبوت.</span>
 </div>
 
 {% endblock %}

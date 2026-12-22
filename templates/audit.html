@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pagination with context %}
+{% block title %}سجل التغييرات{% endblock %}
+{% block page_title %}سجل التغييرات (Audit Log){% endblock %}
+{% block page_sub %}من قام بأي إضافة أو تعديل أو حذف أو نقل — ومتى — على الموقع والبوت{% endblock %}
+{% block content %}
+
+<form class="filters card" method="get" action="{{ url_for('audit_page') }}">
+  <div class="field field-grow">
+    <label for="a-q">بحث</label>
+    <input id="a-q" type="search" name="q" value="{{ filters.q }}" placeholder="اسم المستخدم بالكامل / وصف / تفاصيل / رقم العنصر">
+  </div>
+  <div class="field">
+    <label for="a-user">من قام بالتغيير</label>
+    <select id="a-user" name="user_id">
+      <option value="">الكل</option>
+      {% for u in users %}
+      <option value="{{ u.id }}" {{ 'selected' if filters.user_id == u.id }}>{{ u.full_name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="a-action">نوع العملية</label>
+    <select id="a-action" name="action">
+      <option value="">الكل</option>
+      {% for key, label in L.audit_action.items() %}
+      <option value="{{ key }}" {{ 'selected' if filters.action == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="a-entity">القسم</label>
+    <select id="a-entity" name="entity">
+      <option value="">الكل</option>
+      {% for key, label in L.audit_entity.items() %}
+      <option value="{{ key }}" {{ 'selected' if filters.entity == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="a-from">من تاريخ</label>
+    <input id="a-from" type="date" name="date_from" value="{{ filters.date_from }}">
+  </div>
+  <div class="field">
+    <label for="a-to">إلى تاريخ</label>
+    <input id="a-to" type="date" name="date_to" value="{{ filters.date_to }}">
+  </div>
+  <div class="filter-actions">
+    <button class="btn btn-primary" type="submit">🔎 تصفية</button>
+    <a class="btn btn-ghost" href="{{ url_for('audit_page') }}">مسح</a>
+  </div>
+</form>
+
+<div class="list-head">
+  <div class="count">عدد العمليات: <b>{{ pg.total }}</b></div>
+</div>
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>التاريخ والوقت</th>
+        <th>من قام بالتغيير</th>
+        <th>العملية</th>
+        <th>القسم / العنصر</th>
+        <th>التفاصيل</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      {% set who = r.full_name or r.current_full_name or 'مستخدم' %}
+      {% set act_label = L.audit_action.get(r.action, r.action) %}
+      {% set ent_label = L.audit_entity.get(r.entity, r.entity or '—') %}
+      <tr>
+        <td class="nowrap sub">{{ r.created_at|dt }}</td>
+        <td><b>{{ who }}</b>{% if not r.user_id %}<span class="badge badge-muted">غير مسجّل</span>{% endif %}</td>
+        <td>
+          <span class="badge {{ 'badge-danger' if r.action in ['delete', 'login_failed'] else ('badge-ok' if r.action in ['create', 'login'] else ('badge-info' if r.action in ['move', 'import'] else 'badge-neutral')) }}">{{ act_label }}</span>
+        </td>
+        <td>
+          <span class="sub">{{ ent_label }}</span>
+          {% if r.entity_id is not none %}
+            {% if r.entity == 'equipment' %}
+              <a href="{{ url_for('equipment_detail', eq_id=r.entity_id) }}">#{{ r.entity_id }}</a>
+            {% elif r.entity == 'maintenance' %}
+              <a href="{{ url_for('maintenance_edit', mid=r.entity_id) }}">#{{ r.entity_id }}</a>
+            {% elif r.entity == 'site' %}
+              <a href="{{ url_for('site_edit', site_id=r.entity_id) }}">#{{ r.entity_id }}</a>
+            {% elif r.entity == 'user' %}
+              <a href="{{ url_for('user_edit', user_id=r.entity_id) }}">#{{ r.entity_id }}</a>
+            {% elif r.entity == 'bulk_item' %}
+              <a href="{{ url_for('bulk_edit', item_id=r.entity_id) }}">#{{ r.entity_id }}</a>
+            {% else %}
+              <span class="sub">#{{ r.entity_id }}</span>
+            {% endif %}
+          {% endif %}
+        </td>
+        <td>
+          <div>{{ r.summary or '—' }}</div>
+          {% if r.details %}
+          <details class="audit-details">
+            <summary>عرض التفاصيل</summary>
+            <pre>{{ r.details }}</pre>
+          </details>
+          {% endif %}
+          {% if r.ip %}<div class="help" dir="ltr">IP: {{ r.ip }}</div>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5"><div class="empty">لا توجد عمليات مسجّلة مطابقة للبحث.</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{{ pagination(pg) }}
+
+<div class="alert alert-info mt">
+  <span>📜 يُسجَّل هنا تلقائياً كل تغيير: الإضافة، التعديل، الحذف، النقل، تغيير الحالة، الاستيراد، إعدادات النظام، تسجيل الدخول/الخروج، وتعديلات البوت. لا تُحفظ كلمات المرور أو الأسرار في السجل، ولا يظهر اسم المستخدم الداخلي لأي حساب.</span>
+</div>
+
+{% endblock %}

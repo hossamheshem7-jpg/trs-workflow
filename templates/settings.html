@@ -2,11 +2,12 @@
 {% from "_macros.html" import csrf with context %}
 {% block title %}الإعدادات{% endblock %}
 {% block page_title %}إعدادات النظام{% endblock %}
-{% block page_sub %}تليجرام · الأونرز · الياردات · التصنيفات{% endblock %}
+{% block page_sub %}تليجرام · الدخول بحساب Google · الأونرز · الياردات · التصنيفات{% endblock %}
 {% block content %}
 
 <div class="subnav">
   <a href="#telegram">🤖 تليجرام</a>
+  <a href="#google">🔵 الدخول بحساب Google</a>
   <a href="#owners">🏢 الأونرز</a>
   <a href="#yards">🏗️ الياردات</a>
   <a href="#categories">🏷️ التصنيفات</a>
@@ -72,6 +73,68 @@
     <li>{% if bot_mode == 'webhook' %}اضغط «حفظ وربط البوت بالموقع» — يسجّل الموقع الويب هوك لدى تليجرام تلقائياً وتظهر الحالة «متصل ويعمل» واسم البوت.{% else %}انتظر 10–20 ثانية وحدّث الصفحة — يجب أن تظهر حالة «متصل ويعمل» واسم البوت.{% endif %}</li>
     <li>لكل مستخدم: صفحة <a href="{{ url_for('profile') }}">الملف الشخصي</a> → انسخ كود الربط → أرسله للبوت بالشكل <code>/link 123456</code>.</li>
     <li>أوامر البوت: <code>/start</code> · <code>/eq</code> · <code>/site</code> · <code>/rigs</code> · <code>/maint</code> · <code>/my</code> · <code>/due</code> · <code>/report</code> · <code>/mt</code> · <code>/move</code> · <code>/status</code> · <code>/addrig</code> · <code>/help</code>.</li>
+  </ol>
+</section>
+
+<section class="card settings-section" id="google">
+  <div class="card-head">
+    <div>
+      <h2>🔵 الدخول والتسجيل بحساب Google (Gmail)</h2>
+      <div class="sub">يتيح لأي شخص لديه بريد Gmail (أو نطاق مسموح) إنشاء حساب والدخول بضغطة واحدة — بدون اسم مستخدم أو كلمة مرور. الحسابات الجديدة تُنشأ كـ «مدير يارد» بدون يارد حتى تعيّن لها اليارد من صفحة المستخدمين.</div>
+    </div>
+    <span>
+      <span class="status-dot {{ 'online' if google_ready else 'offline' }}"></span>
+      <b>{{ 'مفعّل ويعمل' if google_ready else ('مفعّل ناقص الإعدادات' if google_enabled else 'غير مفعّل') }}</b>
+    </span>
+  </div>
+
+  {% if not google_ready %}
+  <div class="alert alert-warning"><span>الدخول بحساب Google غير جاهز بعد. أدخل <b>Client ID</b> و <b>Client Secret</b> من Google Cloud Console وفعّل الخيار ثم احفظ.</span></div>
+  {% else %}
+  <div class="alert alert-success"><span>الدخول بحساب Google مفعّل. زر «الدخول أو التسجيل بحساب Google» يظهر الآن في صفحة تسجيل الدخول.</span></div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('settings_google') }}">
+    {{ csrf() }}
+    <div class="form-grid">
+      <div class="field">
+        <label for="g-cid">OAuth 2.0 Client ID</label>
+        <input id="g-cid" type="text" name="client_id" dir="ltr" autocomplete="off" value="{{ google_client_id }}" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+        <span class="help">انسخه من Google Cloud Console → APIs &amp; Services → Credentials → OAuth 2.0 Client IDs (نوع Web application).</span>
+      </div>
+      <div class="field">
+        <label for="g-sec">OAuth 2.0 Client Secret</label>
+        <input id="g-sec" type="password" name="client_secret" dir="ltr" autocomplete="new-password" value="" placeholder="{{ '••••••••' + google_secret_tail + ' — اتركه فارغاً للإبقاء على المحفوظ' if google_secret_set else 'GOCSPX-...' }}">
+        <span class="help">السر محفوظ ومخفي في قاعدة البيانات ولا يُعرض مرة أخرى.{% if google_secret_set %} اكتب سراً جديداً فقط لتغييره.{% endif %}</span>
+        {% if google_secret_set %}<label class="check-label"><input type="checkbox" name="clear_secret" value="1"> حذف السر المحفوظ</label>{% endif %}
+      </div>
+      <div class="field field-full">
+        <label for="g-domains">النطاقات المسموحة للتسجيل (مفصولة بفاصلة)</label>
+        <input id="g-domains" type="text" name="allowed_domains" dir="ltr" value="{{ google_allowed_domains }}" placeholder="gmail.com">
+        <span class="help">الافتراضي <code>gmail.com</code> (يشمل أي بريد Gmail؛ أضف <code>googlemail.com</code> لو أردت). أضف نطاق شركتك مثل <code>company.com</code>، أو اكتب <code>*</code> للسماح بكل النطاقات. اتركه فارغاً ليعود إلى <code>gmail.com</code>.</span>
+      </div>
+      <div class="field field-full">
+        <label>Authorized redirect URI (انسخه وضعه في Google Cloud Console)</label>
+        <input type="text" dir="ltr" readonly value="{{ google_redirect_uri }}" onclick="this.select()" aria-label="Authorized redirect URI">
+        <span class="help">في Google Cloud Console: OAuth 2.0 Client (Web application) → <b>Authorized redirect URIs</b> → أضف الرابط أعلاه بالضبط.</span>
+      </div>
+      <div class="field field-full">
+        <label class="check-label"><input type="checkbox" name="enabled" value="1" {{ 'checked' if google_enabled and google_ready }}> تشغيل الدخول والتسجيل بحساب Google</label>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">حفظ إعدادات Google</button>
+      <span class="help">لإيقاف Google مؤقتاً أزل علامة التفعيل واحفظ. الحسابات التي سجّلت به تبقى محفوظة.</span>
+    </div>
+  </form>
+
+  <h3 class="section-title mt">خطوات إنشاء بيانات OAuth من Google Cloud Console</h3>
+  <ol class="steps">
+    <li>افتح <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> وأنشئ مشروعاً جديداً (أو اختر مشروعاً موجوداً).</li>
+    <li>من <b>APIs &amp; Services → OAuth consent screen</b>: اختر <b>External</b>، اكتب اسم التطبيق وبريد الدعم، ثم أضف بريدك في <b>Test users</b> (أو انشر التطبيق لاحقاً ليتمكن أي شخص من التسجيل).</li>
+    <li>من <b>APIs &amp; Services → Credentials → Create Credentials → OAuth client ID</b>: النوع <b>Web application</b>، وأضف في <b>Authorized redirect URIs</b> الرابط: <code class="ltr">{{ google_redirect_uri }}</code>.</li>
+    <li>انسخ <b>Client ID</b> و <b>Client Secret</b> وضعهما في الحقول أعلاه ثم فعّل الخيار واحفظ.</li>
+    <li>افتح صفحة تسجيل الدخول وستجد زر «الدخول أو التسجيل بحساب Google». أول دخول لأي بريد جديد يُنشئ حساباً بانتظار التعيين — عيّن له اليارد من <a href="{{ url_for('users_list') }}">صفحة المستخدمين</a>.</li>
   </ol>
 </section>
 

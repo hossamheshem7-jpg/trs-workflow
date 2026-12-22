@@ -21,6 +21,11 @@
   <span>💡 أي صيانة تتسجل من هنا بتتكتب على نموذج <b dir="ltr">QHSEF 074 — Maintenance Request / Report</b> الرسمي. عند تسجيل صيانة لمعدة مسكّنة تتحول حالتها تلقائياً إلى <b>«تحت الصيانة»</b> طالما يوجد أمر مفتوح أو جاري التنفيذ، وتعود إلى <b>«مسكّن»</b> عند إغلاق كل الأوامر المفتوحة.</span>
 </div>
 {% endif %}
+{% if mode == 'edit' and last_change %}
+<div class="alert alert-info">
+  <span>📜 آخر تغيير على هذا الأمر: {{ last_change.summary or L.audit_action.get(last_change.action, last_change.action) }} — بواسطة <b>{{ last_change.full_name or 'مستخدم' }}</b> · {{ last_change.created_at|dt }}</span>
+</div>
+{% endif %}
 
 <form method="post" id="maintForm" action="{{ url_for('maintenance_edit', mid=record.id) if mode == 'edit' else url_for('maintenance_new') }}">
   {{ csrf() }}

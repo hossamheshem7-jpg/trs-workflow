@@ -8,22 +8,38 @@
       <h1>TRS Workflow</h1>
       <p>نظام إدارة ومتابعة المعدات والبريمات والصيانات</p>
     </div>
-    <form method="post" action="{{ url_for('login', next=request.args.get('next')) }}" class="login-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="field">
-        <label for="username">اسم المستخدم</label>
-        <input id="username" name="username" type="text" required autofocus autocomplete="username"
-               value="{{ request.form.get('username', '') }}" placeholder="اكتب اسم المستخدم">
+
+    {% if google_login_enabled %}
+    <div class="google-login">
+      <a class="btn btn-google btn-block" href="{{ url_for('google_login', next=request.args.get('next')) }}">
+        <span class="g-ico" aria-hidden="true">G</span>
+        الدخول أو التسجيل بحساب Google
+      </a>
+      <div class="login-hint" style="margin-top:10px">
+        أي شخص لديه بريد <b>Gmail</b> يمكنه إنشاء حساب جديد بزر Google. بعد أول دخول يقوم مدير النظام بتعيين اليارد والصلاحية المناسبة لحسابك.
       </div>
-      <div class="field">
-        <label for="password">كلمة المرور</label>
-        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="اكتب كلمة المرور">
-      </div>
-      <button type="submit" class="btn btn-primary btn-block">دخول إلى النظام</button>
-    </form>
-    <div class="login-hint">
-      أول تشغيل؟ استخدم <code>admin</code> / <code>admin123</code> ثم غيّر كلمة المرور من الملف الشخصي.
     </div>
+    {% endif %}
+
+    <details class="legacy-login" {{ 'open' if not google_login_enabled }}>
+      <summary>{{ 'الدخول بحساب قديم (اسم مستخدم وكلمة مرور)' if google_login_enabled else 'تسجيل الدخول' }}</summary>
+      <form method="post" action="{{ url_for('login', next=request.args.get('next')) }}" class="login-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="field">
+          <label for="username">اسم المستخدم</label>
+          <input id="username" name="username" type="text" required autocomplete="username"
+                 value="{{ request.form.get('username', '') }}" placeholder="اكتب اسم المستخدم">
+        </div>
+        <div class="field">
+          <label for="password">كلمة المرور</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="اكتب كلمة المرور">
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">دخول إلى النظام</button>
+      </form>
+      {% if google_login_enabled %}
+      <div class="login-hint">هذا الخيار للحسابات القديمة فقط. الحسابات الجديدة تُنشأ وتدخل بحساب Google.</div>
+      {% endif %}
+    </details>
   </div>
 
   <div class="login-features">
@@ -41,6 +57,11 @@
       <span class="fi">🛠️</span>
       <strong>أوامر صيانة وسجل حركات</strong>
       <span>سجّل الصيانات الوقائية والطارئة وتابع التكلفة وقطع الغيار، مع تتبع كل نقل للمعدة.</span>
+    </div>
+    <div class="login-feature">
+      <span class="fi">📜</span>
+      <strong>تتبّع كامل لمن قام بالتغيير</strong>
+      <span>كل إضافة أو تعديل أو نقل يُسجَّل تلقائياً باسم من قام به مع الوقت والتفاصيل.</span>
     </div>
     <div class="login-feature">
       <span class="fi">🤖</span>
